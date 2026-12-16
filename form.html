@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Inquiry Form — NEXORA CRM</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: #f8fafc;
+      color: #0f172a;
+      display: grid;
+      place-items: center;
+      min-height: 100vh;
+      padding: 16px;
+    }
+    .card {
+      width: 100%;
+      max-width: 460px;
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 14px;
+      padding: 26px;
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
+    }
+    .badge {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      color: #4f46e5;
+      background: #eef2ff;
+      padding: 4px 10px;
+      border-radius: 99px;
+      margin-bottom: 10px;
+    }
+    h1 { font-size: 20px; font-weight: 800; margin-bottom: 6px; }
+    p { font-size: 13px; color: #64748b; margin-bottom: 18px; }
+    .field { margin-bottom: 13px; }
+    label { display: block; font-size: 12px; font-weight: 600; color: #475569; margin-bottom: 5px; }
+    input, textarea {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font-family: inherit;
+      font-size: 13.5px;
+      outline: none;
+    }
+    input:focus, textarea:focus { border-color: #4f46e5; box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.12); }
+    button {
+      width: 100%;
+      padding: 11px;
+      border: none;
+      border-radius: 8px;
+      background: #4f46e5;
+      color: #fff;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      margin-top: 6px;
+    }
+    button:hover { background: #4338ca; }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .status {
+      margin-top: 14px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      display: none;
+    }
+    .status.ok { display: block; background: #dcfce7; color: #166534; }
+    .status.err { display: block; background: #fee2e2; color: #991b1b; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <span class="badge">NEXORA INQUIRY</span>
+    <h1>Get in Touch</h1>
+    <p>Share your requirements and our team will reach out shortly.</p>
+
+    <form id="publicLeadForm">
+      <div class="field">
+        <label for="fName">Full Name *</label>
+        <input type="text" id="fName" required placeholder="Your name" />
+      </div>
+      <div class="field">
+        <label for="fPhone">Phone / WhatsApp *</label>
+        <input type="tel" id="fPhone" required placeholder="+91 98765 43210" />
+      </div>
+      <div class="field">
+        <label for="fEmail">Email Address</label>
+        <input type="email" id="fEmail" placeholder="you@example.com" />
+      </div>
+      <div class="field">
+        <label for="fBudget">Estimated Budget (₹)</label>
+        <input type="number" id="fBudget" min="0" placeholder="Optional" />
+      </div>
+      <div class="field">
+        <label for="fNotes">How can we help?</label>
+        <textarea id="fNotes" rows="3" placeholder="Tell us about your requirement..."></textarea>
+      </div>
+      <button type="submit" id="submitBtn">Submit Inquiry</button>
+      <div class="status" id="statusMsg"></div>
+    </form>
+  </div>
+
+  <script src="js/config.js"></script>
+  <script src="js/db.js"></script>
+  <script>
+    (function () {
+      window.NexoraDB.init();
+      const params = new URLSearchParams(window.location.search);
+      const source = params.get("utm_source") || params.get("source") || "Website Form";
+
+      document.getElementById("publicLeadForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const btn = document.getElementById("submitBtn");
+        const status = document.getElementById("statusMsg");
+        btn.disabled = true;
+        btn.textContent = "Submitting...";
+        status.className = "status";
+
+        try {
+          const stages = await window.NexoraDB.fetchStages();
+          const firstStage = stages[0];
+          const created = await window.NexoraDB.createLead({
+            pipeline_id: firstStage ? firstStage.pipeline_id : null,
+            stage_id: firstStage ? firstStage.id : null,
+            name: document.getElementById("fName").value,
+            phone: document.getElementById("fPhone").value,
+            email: document.getElementById("fEmail").value,
+            deal_value: Number(document.getElementById("fBudget").value || 0),
+            priority: "Medium",
+            source: source,
+            assigned_to: "Unassigned",
+            notes: document.getElementById("fNotes").value
+          });
+          await window.NexoraDB.addActivity(created.id, "note", "Captured via public inquiry form (" + source + ").");
+          status.textContent = "Thank you! Your inquiry has been received.";
+          status.className = "status ok";
+          e.target.reset();
+        } catch (err) {
+          status.textContent = "Submission failed: " + (err.message || err);
+          status.className = "status err";
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "Submit Inquiry";
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
