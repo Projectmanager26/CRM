@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Customer Feedback — NEXORA CRM</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Inter', sans-serif; background: #f8fafc; color: #0f172a; display: grid; place-items: center; min-height: 100vh; padding: 16px; }
+    .card { width: 100%; max-width: 440px; background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 26px; box-shadow: 0 10px 30px rgba(15,23,42,0.06); }
+    h1 { font-size: 20px; font-weight: 800; margin-bottom: 6px; }
+    p { font-size: 13px; color: #64748b; margin-bottom: 18px; }
+    .stars { display: flex; gap: 8px; margin: 10px 0 18px; }
+    .star-btn { font-size: 30px; background: none; border: none; cursor: pointer; color: #cbd5e1; transition: transform 0.12s; }
+    .star-btn.active { color: #f59e0b; transform: scale(1.1); }
+    label { display: block; font-size: 12px; font-weight: 600; color: #475569; margin-bottom: 5px; }
+    input, textarea { width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-family: inherit; font-size: 13.5px; margin-bottom: 14px; }
+    .submit { width: 100%; padding: 11px; border: none; border-radius: 8px; background: #4f46e5; color: #fff; font-weight: 700; cursor: pointer; }
+    .status { margin-top: 12px; padding: 10px; border-radius: 8px; font-size: 13px; display: none; }
+    .status.ok { display: block; background: #dcfce7; color: #166534; }
+    .status.err { display: block; background: #fee2e2; color: #991b1b; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Rate Your Experience</h1>
+    <p>Your feedback helps us improve our service.</p>
+    <form id="fbForm">
+      <label>Your Name *</label>
+      <input type="text" id="fbName" required placeholder="Your name" />
+      <label>Rating *</label>
+      <div class="stars" id="starWrap">
+        <button type="button" class="star-btn active" data-val="1">★</button>
+        <button type="button" class="star-btn active" data-val="2">★</button>
+        <button type="button" class="star-btn active" data-val="3">★</button>
+        <button type="button" class="star-btn active" data-val="4">★</button>
+        <button type="button" class="star-btn active" data-val="5">★</button>
+      </div>
+      <label>Comments</label>
+      <textarea id="fbComment" rows="3" placeholder="Tell us what went well or what we can improve..."></textarea>
+      <button type="submit" class="submit" id="fbSubmit">Submit Feedback</button>
+      <div class="status" id="fbStatus"></div>
+    </form>
+  </div>
+  <script src="js/config.js"></script>
+  <script src="js/db.js"></script>
+  <script>
+    (function () {
+      window.NexoraDB.init();
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("name")) document.getElementById("fbName").value = params.get("name");
+      let rating = 5;
+      const stars = Array.from(document.querySelectorAll(".star-btn"));
+      stars.forEach((btn) => btn.addEventListener("click", () => {
+        rating = Number(btn.dataset.val);
+        stars.forEach((s) => s.classList.toggle("active", Number(s.dataset.val) <= rating));
+      }));
+      document.getElementById("fbForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const st = document.getElementById("fbStatus");
+        try {
+          await window.NexoraDB.createFeedback({
+            ticket_id: params.get("ticket_id") || null,
+            lead_id: params.get("lead_id") || null,
+            customer_name: document.getElementById("fbName").value,
+            rating,
+            comment: document.getElementById("fbComment").value
+          });
+          st.textContent = "Thank you for your feedback!";
+          st.className = "status ok";
+          e.target.reset();
+        } catch (err) {
+          st.textContent = "Error: " + (err.message || err);
+          st.className = "status err";
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

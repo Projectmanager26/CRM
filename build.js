@@ -1,12 +1,11 @@
 /**
- * NEXORA CRM — Vercel Build Script
- * Injects Vercel Environment Variables into public/js/config.js at deploy time.
- * Result: 0 credentials in Git, 0 serverless function invocations at runtime.
+ * NEXORA CRM V2 — Vercel Build Script
+ * Injects public Supabase config from Vercel Environment Variables into public/js/config.js.
+ * Private secrets (WhatsApp token, Gmail App Password, AI API key) stay server-side in /api/* or dynamic DB settings.
  */
 const fs = require("fs");
 const path = require("path");
 
-// Optional: Load local .env file when testing locally
 const envPath = path.join(__dirname, ".env");
 if (fs.existsSync(envPath)) {
   const lines = fs.readFileSync(envPath, "utf8").split(/\r?\n/);
@@ -20,28 +19,25 @@ if (fs.existsSync(envPath)) {
     if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
       val = val.slice(1, -1);
     }
-    if (!process.env[key]) {
-      process.env[key] = val;
-    }
+    if (!process.env[key]) process.env[key] = val;
   }
 }
 
 const config = {
   APP_NAME: "NEXORA CRM",
-  VERSION: "0.1.1",
+  VERSION: "2.0.0",
   CURRENCY_SYMBOL: process.env.CURRENCY_SYMBOL || "₹",
   ORG_ID: process.env.ORG_ID || "default_org",
-  SUPABASE_URL: (process.env.SUPABASE_URL || "").trim(),
-  SUPABASE_ANON_KEY: (process.env.SUPABASE_ANON_KEY || "").trim()
+  SUPABASE_URL: (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim(),
+  SUPABASE_ANON_KEY: (process.env.SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || "").trim()
 };
 
 const outPath = path.join(__dirname, "public", "js", "config.js");
-const output = `// Auto-generated at build time from Environment Variables. Do not commit secrets.\nwindow.NEXORA_CONFIG = ${JSON.stringify(config, null, 2)};\n`;
-
+const output = `// Auto-generated at build time from Vercel Environment Variables.\nwindow.NEXORA_CONFIG = ${JSON.stringify(config, null, 2)};\n`;
 fs.writeFileSync(outPath, output, "utf8");
 
 if (config.SUPABASE_URL && config.SUPABASE_ANON_KEY) {
-  console.log("[NEXORA Build] Injected SUPABASE_URL and SUPABASE_ANON_KEY from Environment Variables.");
+  console.log("[NEXORA V2 Build] Injected Supabase config from Environment Variables.");
 } else {
-  console.log("[NEXORA Build] Warning: SUPABASE_URL or SUPABASE_ANON_KEY not set. App will boot in Demo Mode.");
+  console.log("[NEXORA V2 Build] Notice: SUPABASE_URL / SUPABASE_ANON_KEY missing. Booting in Demo Mode.");
 }

@@ -34,6 +34,24 @@
           "value": "ALLOWALL"
         }
       ]
+    },
+    {
+      "source": "/feedback.html",
+      "headers": [
+        {
+          "key": "X-Frame-Options",
+          "value": "ALLOWALL"
+        }
+      ]
+    },
+    {
+      "source": "/feedback",
+      "headers": [
+        {
+          "key": "X-Frame-Options",
+          "value": "ALLOWALL"
+        }
+      ]
     }
   ]
 }

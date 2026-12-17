@@ -1,33 +1,19 @@
-# NEXORA CRM — V0.1.1 (Vercel Env-Ready)
+# NEXORA CRM — V2.0 (All Integrations + Dynamic WP & Mail Variables)
 
-A lightweight, production-ready CRM foundation built with **HTML, CSS, Vanilla JS, and Supabase** — wired natively to **Vercel Environment Variables** with **zero secrets in Git** and **zero serverless invocations at runtime**.
+Full-featured, Vercel-ready CRM with **WhatsApp Business Cloud API**, **Gmail SMTP / Webhook**, **AI Agent (Gemini & OpenAI)**, **n8n Automation Bridge**, **Customer Complaints & CSAT Feedback**, and a **Dashboard Dynamic Variable Engine**.
 
-## How Vercel Environment Variables Work Here
-During deployment, Vercel runs `node build.js` (configured in `vercel.json`), reads your Environment Variables (`SUPABASE_URL`, `SUPABASE_ANON_KEY`), generates `public/js/config.js`, and serves the static `public/` folder from Vercel's CDN.
+## Upgrade Steps (from V0.1.1 or Fresh Install)
+1. **Run `supabase/schema_v2.sql`** in Supabase Dashboard → SQL Editor → New Query.
+   *(Safe to run on top of V0.1.1 — creates V2 tables and grants `anon` / `authenticated` permissions automatically.)*
+2. **Push to GitHub** and deploy on **Vercel**.
+3. **Vercel Environment Variables**:
+   - Required: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `ORG_ID`, `CURRENCY_SYMBOL`
+   - Optional server-side fallbacks: `WHATSAPP_PHONE_ID`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_VERIFY_TOKEN`, `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `N8N_WEBHOOK_URL`
+   *(You can also attach/update WhatsApp, Gmail, AI, and custom `{{variables}}` dynamically right inside the CRM Dashboard & Connect tab.)*
 
----
-
-## 3-Step Production Deployment
-
-### Step 1: Initialize Supabase
-1. Open **Supabase Dashboard → SQL Editor → New Query**.
-2. Paste `supabase/schema.sql` and click **Run**.
-3. Copy your **Project URL** and **`anon` public key** from **Project Settings → API**.
-
-### Step 2: Push to GitHub & Import to Vercel
-1. Push this folder to a GitHub repository (no credentials inside!).
-2. Import the repo in [vercel.com](https://vercel.com).
-3. Before clicking **Deploy**, open **Environment Variables** and add:
-   - `SUPABASE_URL` = `https://your-project-id.supabase.co`
-   - `SUPABASE_ANON_KEY` = `your-anon-public-key`
-   - *(Optional)* `ORG_ID` = `default_org`
-   - *(Optional)* `CURRENCY_SYMBOL` = `₹`
-
-### Step 3: Deploy
-Click **Deploy**. Vercel automatically runs `node build.js` and publishes `public/`.
-
----
-
-## Local Development
-- **Demo Mode (instant):** Just open `public/index.html` in your browser.
-- **Live Supabase locally:** Copy `.env.example` to `.env`, add your keys, run `node build.js`, and serve `public/`.
+## Serverless Endpoints Included (`/api/`)
+- `/api/send-whatsapp` — Meta WhatsApp Business Cloud API sender
+- `/api/whatsapp-webhook` — Meta incoming WhatsApp webhook (auto-creates leads & logs messages)
+- `/api/send-email` — Gmail SMTP (`nodemailer`) or Apps Script / Webhook mail sender
+- `/api/ai-reply` — Gemini / OpenAI personalized reply generator + human handover detector
+- `/api/trigger-webhook` — Outgoing n8n / webhook event dispatcher
