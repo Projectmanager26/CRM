@@ -1,31 +1,19 @@
-/**
- * Vercel Serverless Function: /api/send-whatsapp
- * Reads WhatsApp Phone ID, Access Token & Graph API Version dynamically from Supabase DB (workspace_settings).
- */
-const { fetchDbSettings } = require("./_db");
+const { fetchCompanySettings } = require("./_db");
 
 module.exports = async function handler(req, res) {
-  if (req.method !== "POST") {
-    return res.status(405).json({ ok: false, error: "Method not allowed" });
-  }
-
+  if (req.method !== "POST") return res.status(405).json({ ok: false, error: "Method not allowed" });
   try {
-    const { to, message, wabaTemplateName, templateParams } = req.body || {};
+    const { companyId, to, message, wabaTemplateName, templateParams } = req.body || {};
     const cleanTo = String(to || "").replace(/[^0-9]/g, "");
-    if (!cleanTo) {
-      return res.status(400).json({ ok: false, error: "Valid recipient phone number (with country code) is required." });
-    }
+    if (!cleanTo) return res.status(400).json({ ok: false, error: "Valid phone number with country code required." });
 
-    const dbSettings = await fetchDbSettings();
-    const phoneId = String(dbSettings?.wp_phone_id || "").trim();
-    const accessToken = String(dbSettings?.wp_access_token || "").trim();
-    const apiVersion = String(dbSettings?.wp_api_version || "v27.0").trim();
+    const s = await fetchCompanySettings(companyId);
+    const phoneId = String(s?.wp_phone_id || "").trim();
+    const accessToken = String(s?.wp_access_token || "").trim();
+    const apiVersion = String(s?.wp_api_version || "v26.0").trim();
 
     if (!phoneId || !accessToken) {
-      return res.status(400).json({
-        ok: false,
-        error: "WhatsApp Phone Number ID or Access Token is not set in DB. Add them in CRM → Connect Panel."
-      });
+      return res.status(400).json({ ok: false, error: "WhatsApp Phone ID or Access Token not set in DB (Connect Panel)." });
     }
 
     const payload = wabaTemplateName
@@ -51,24 +39,13 @@ module.exports = async function handler(req, res) {
 
     const metaRes = await fetch(`https://graph.facebook.com/${encodeURIComponent(apiVersion)}/${encodeURIComponent(phoneId)}/messages`, {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        "Content-Type": "application/json"
-      },
+      headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
       body: JSON.stringify(payload)
     });
-
     const data = await metaRes.json();
-    if (!metaRes.ok) {
-      return res.status(metaRes.status).json({
-        ok: false,
-        error: (data && data.error && data.error.message) || "Meta WhatsApp API error",
-        details: data
-      });
-    }
-
-    return res.status(200).json({ ok: true, provider: "meta_cloud_api", apiVersion, data });
+    if (!metaRes.ok) return res.status(metaRes.status).json({ ok: false, error: data?.error?.message || "Meta API error" });
+    return res.status(200).json({ ok: true, apiVersion, data });
   } catch (err) {
-    return res.status(500).json({ ok: false, error: err.message || "Server error" });
+    return res.status(500).json({ ok: false, error: err.message });
   }
 };

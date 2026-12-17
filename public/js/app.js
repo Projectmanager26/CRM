@@ -1,21 +1,32 @@
 /**
- * NEXORA CRM V2.1 — Complete Application Controller
+ * NEXORA CRM V3.0 — Multi-Tenant, Multi-Pipeline, Dynamic Form & AI Assignment Controller
  */
 (function () {
+  const SESSION_KEY = "nexora_v3_session";
+  const THEME_KEY = "nexora_v3_theme";
+
   const state = {
+    user: null,
+    activeCompanyId: null,
+    companies: [],
+    users: [],
+    products: [],
+    pipelines: [],
     stages: [],
+    forms: [],
+    rules: [],
     leads: [],
     settings: null,
     templates: [],
-    messages: [],
     tickets: [],
     feedbacks: [],
     currentView: "dashboard",
+    activePipelineId: null,
     selectedLeadId: null,
     inboxLeadId: null,
     inboxChannel: "whatsapp",
     draggedLeadId: null,
-    loadedViews: new Set()
+    editingFormFields: []
   };
 
   const $ = (sel) => document.querySelector(sel);
@@ -23,770 +34,753 @@
 
   const SYSTEM_VARS = [
     { key: "customer_name", label: "Lead Name" },
-    { key: "phone", label: "Phone" },
-    { key: "email", label: "Email" },
-    { key: "lead_id", label: "Lead ID" },
-    { key: "stage_name", label: "Stage" },
+    { key: "product_name", label: "Product Name" },
+    { key: "stage_name", label: "Pipeline Stage" },
     { key: "deal_value", label: "Deal Value" },
     { key: "assigned_to", label: "Assigned To" },
     { key: "feedback_link", label: "Feedback Link" }
   ];
 
-  function currency(val) {
+  function currency(v) {
     const sym = (window.NEXORA_CONFIG && window.NEXORA_CONFIG.CURRENCY_SYMBOL) || "₹";
-    return sym + Number(val || 0).toLocaleString("en-IN");
+    return sym + Number(v || 0).toLocaleString("en-IN");
   }
 
-  function escapeHtml(str) {
-    return String(str || "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#39;");
+  function esc(str) {
+    return String(str || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   }
 
   function toast(msg, type = "success") {
-    const wrap = $("#toastContainer");
     const el = document.createElement("div");
     el.className = "toast " + type;
     el.textContent = msg;
-    wrap.appendChild(el);
+    $("#toastContainer").appendChild(el);
     setTimeout(() => el.remove(), 3400);
   }
 
-  function formatDate(iso) {
+  function fmtDate(iso) {
     if (!iso) return "-";
-    try {
-      return new Date(iso).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
-    } catch { return iso; }
+    try { return new Date(iso).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }); }
+    catch { return iso; }
   }
 
-  function getBaseUrl() {
-    return window.location.origin + window.location.pathname.replace(/index\.html$/, "");
+  function getBaseUrl() { return window.location.origin + window.location.pathname.replace(/index\.html$/, ""); }
+  function getProductName(id) { return state.products.find((p) => p.id === id)?.name || "General"; }
+  function getStageName(id) { return state.stages.find((s) => s.id === id)?.name || "Unassigned"; }
+  function getFormName(id) { return state.forms.find((f) => f.id === id)?.name || "Manual"; }
+
+  function visibleLeads() {
+    if (state.user?.role === "employee") {
+      return state.leads.filter((l) => l.assigned_user_id === state.user.id || l.assigned_type === "ai");
+    }
+    return state.leads;
   }
 
-  function getStageName(stageId) {
-    const st = state.stages.find((s) => s.id === stageId);
-    return st ? st.name : "New Lead";
-  }
-
-  // Dynamic Variable Resolver for WhatsApp & Email
+  // ==================== DYNAMIC VARIABLES ====================
   function buildVariableMap(lead = null) {
     const map = {};
-    const customVars = (state.settings && Array.isArray(state.settings.dynamic_variables)) ? state.settings.dynamic_variables : [];
-    customVars.forEach((v) => {
-      if (v && v.key) map[v.key.trim()] = v.value || "";
-    });
-    const l = lead || state.leads[0] || { id: "LEAD-001", name: "Rahul Sharma", phone: "+919876543210", email: "rahul@example.com", deal_value: 500000, assigned_to: "Sales Team" };
+    const cust = Array.isArray(state.settings?.dynamic_variables) ? state.settings.dynamic_variables : [];
+    cust.forEach((v) => { if (v?.key) map[v.key.trim()] = v.value || ""; });
+    const l = lead || visibleLeads()[0] || { id: "LEAD-001", name: "Rahul Sharma", deal_value: 500000, assigned_name: "AI Agent" };
     map.customer_name = l.name || "Customer";
-    map.phone = l.phone || "";
-    map.email = l.email || "";
-    map.lead_id = String(l.id || "").slice(0, 8).toUpperCase();
+    map.product_name = getProductName(l.product_id);
     map.stage_name = getStageName(l.stage_id);
     map.deal_value = currency(l.deal_value);
-    map.assigned_to = l.assigned_to || "Sales Team";
-    map.feedback_link = `${getBaseUrl()}feedback.html?lead_id=${encodeURIComponent(l.id || "")}&name=${encodeURIComponent(l.name || "")}`;
+    map.assigned_to = l.assigned_name || "Sales Team";
+    map.feedback_link = `${getBaseUrl()}feedback.html?company_id=${encodeURIComponent(state.activeCompanyId || "")}&lead_id=${encodeURIComponent(l.id || "")}&name=${encodeURIComponent(l.name || "")}`;
     return map;
   }
 
-  function resolveVariables(text, lead = null) {
+  function resolveVars(text, lead = null) {
     if (!text) return "";
-    const vars = buildVariableMap(lead);
-    return String(text).replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (match, key) => {
-      return Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : match;
-    });
+    const map = buildVariableMap(lead);
+    return String(text).replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (m, k) => (Object.prototype.hasOwnProperty.call(map, k) ? map[k] : m));
   }
 
   function insertAtCursor(el, snippet) {
     if (!el) return;
-    const start = el.selectionStart || el.value.length;
-    const end = el.selectionEnd || el.value.length;
-    el.value = el.value.slice(0, start) + snippet + el.value.slice(end);
+    const s = el.selectionStart || el.value.length;
+    const e = el.selectionEnd || el.value.length;
+    el.value = el.value.slice(0, s) + snippet + el.value.slice(e);
     el.focus();
-    el.selectionStart = el.selectionEnd = start + snippet.length;
+    el.selectionStart = el.selectionEnd = s + snippet.length;
     el.dispatchEvent(new Event("input"));
   }
 
-  function renderVarChipBar(containerEl, targetInputEl) {
-    if (!containerEl) return;
-    const customVars = (state.settings && Array.isArray(state.settings.dynamic_variables)) ? state.settings.dynamic_variables : [];
-    const sysHtml = SYSTEM_VARS.map((v) => `<button type="button" class="var-chip" data-var="{{${v.key}}}" title="${escapeHtml(v.label)}">{{${v.key}}}</button>`).join("");
-    const custHtml = customVars.map((v) => `<button type="button" class="var-chip custom" data-var="{{${escapeHtml(v.key)}}}" title="${escapeHtml(v.label || v.key)} = ${escapeHtml(v.value)}">{{${escapeHtml(v.key)}}}</button>`).join("");
-    containerEl.innerHTML = sysHtml + custHtml;
-    containerEl.querySelectorAll(".var-chip").forEach((chip) => {
-      chip.addEventListener("click", () => insertAtCursor(targetInputEl, chip.dataset.var));
-    });
+  function renderVarChipBar(container, targetEl) {
+    if (!container) return;
+    const cust = Array.isArray(state.settings?.dynamic_variables) ? state.settings.dynamic_variables : [];
+    const sys = SYSTEM_VARS.map((v) => `<button type="button" class="var-chip" data-v="{{${v.key}}}" title="${esc(v.label)}">{{${v.key}}}</button>`).join("");
+    const custom = cust.map((v) => `<button type="button" class="var-chip custom" data-v="{{${esc(v.key)}}}" title="${esc(v.value)}">{{${esc(v.key)}}}</button>`).join("");
+    container.innerHTML = sys + custom;
+    container.querySelectorAll(".var-chip").forEach((c) => c.addEventListener("click", () => insertAtCursor(targetEl, c.dataset.v)));
   }
 
-  function updateModePill() {
+  // ==================== AUTH & WORKSPACE BOOT ====================
+  async function bootAuthenticated(user) {
+    state.user = user;
+    localStorage.setItem(SESSION_KEY, JSON.stringify(user));
+    $("#authScreen").style.display = "none";
+    $("#appShell").classList.add("visible");
+
+    // Role visibility
+    const isSuper = user.role === "super_admin";
+    const isEmp = user.role === "employee";
+    $("#navSuperAdmin").classList.toggle("hidden", !isSuper);
+    $("#navTeam").classList.toggle("hidden", isEmp);
+    $("#navConnect").classList.toggle("hidden", isEmp);
+
+    const roleLabels = { super_admin: "Super Admin", company_admin: "Company Admin", employee: "Employee" };
+    $("#userRolePill").textContent = `${user.name} · ${roleLabels[user.role]}`;
+
     const mode = window.NexoraDB.getMode();
-    const pill = $("#modePill");
-    if (mode === "supabase") {
-      pill.className = "mode-pill live";
-      pill.innerHTML = '<span class="mode-dot"></span> Live Supabase V2';
-    } else {
-      pill.className = "mode-pill demo";
-      pill.innerHTML = '<span class="mode-dot"></span> Demo Mode · Set Vercel Env';
+    $("#modePill").className = "pill " + (mode === "supabase" ? "live" : "demo");
+    $("#modePill").textContent = mode === "supabase" ? "Live Supabase DB" : "Local Demo Mode";
+
+    state.companies = await window.NexoraDB.fetchCompanies();
+    state.activeCompanyId = user.company_id || state.companies[0]?.id || null;
+
+    if (isSuper && !state.activeCompanyId) {
+      switchView("superadmin");
+      return;
     }
+    await loadWorkspaceData();
+    switchView(isSuper ? "superadmin" : "dashboard");
   }
 
-  async function fireN8nEvent(eventName, payload) {
-    const url = state.settings && state.settings.n8n_webhook_url;
-    if (!url) return;
-    fetch("/api/trigger-webhook", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ event: eventName, payload })
-    }).catch(() => {});
-  }
-
-  async function loadCoreData(showToast = false) {
+  async function loadWorkspaceData(showToast = false) {
+    if (!state.activeCompanyId) return;
     try {
-      const [stages, leads, settings, templates, tickets, feedbacks] = await Promise.all([
-        window.NexoraDB.fetchStages(),
-        window.NexoraDB.fetchLeads(),
-        window.NexoraDB.fetchSettings(),
-        window.NexoraDB.fetchTemplates(),
-        window.NexoraDB.fetchTickets(),
-        window.NexoraDB.fetchFeedbacks()
+      const cid = state.activeCompanyId;
+      const [users, products, pipelines, stages, forms, rules, leads, settings, templates, tickets, feedbacks] = await Promise.all([
+        window.NexoraDB.fetchUsers(cid),
+        window.NexoraDB.fetchProducts(cid),
+        window.NexoraDB.fetchPipelines(cid),
+        window.NexoraDB.fetchStages(cid),
+        window.NexoraDB.fetchForms(cid),
+        window.NexoraDB.fetchAssignmentRules(cid),
+        window.NexoraDB.fetchLeads(cid),
+        window.NexoraDB.fetchSettings(cid),
+        window.NexoraDB.fetchTemplates(cid),
+        window.NexoraDB.fetchTickets(cid),
+        window.NexoraDB.fetchFeedbacks(cid)
       ]);
-      state.stages = stages;
-      state.leads = leads;
-      state.settings = settings;
-      state.templates = templates;
-      state.tickets = tickets;
-      state.feedbacks = feedbacks;
-      populateStageSelects();
+      Object.assign(state, { users, products, pipelines, stages, forms, rules, leads, settings, templates, tickets, feedbacks });
+      if (!state.activePipelineId || !pipelines.some((p) => p.id === state.activePipelineId)) {
+        state.activePipelineId = pipelines[0]?.id || null;
+      }
+      const comp = state.companies.find((c) => c.id === cid);
+      $("#activeCompanyPill").textContent = comp ? comp.name : "Workspace";
       renderCurrentView();
-      if (showToast) toast("Workspace synced");
+      if (showToast) toast("Synced with database");
     } catch (err) {
       console.error(err);
-      toast("Sync error: " + (err.message || err), "error");
+      toast("Load error: " + (err.message || err), "error");
     }
   }
 
-  function populateStageSelects() {
-    const filterEl = $("#filterStage");
-    const modalEl = $("#leadStage");
-    const prevFilter = filterEl.value;
-    filterEl.innerHTML = '<option value="">All Stages</option>' +
-      state.stages.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join("");
-    filterEl.value = prevFilter;
-    modalEl.innerHTML = state.stages.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join("");
-  }
-
-  function switchView(viewName) {
-    state.currentView = viewName;
-    $$(".nav-btn").forEach((btn) => btn.classList.toggle("active", btn.dataset.view === viewName));
-    $$(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + viewName));
+  function switchView(view) {
+    state.currentView = view;
+    $$(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
+    $$(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + view));
     const titles = {
+      superadmin: "Super Admin · Companies",
       dashboard: "Overview Dashboard",
-      pipeline: "Sales Pipeline",
-      leads: "All Leads",
+      products: "Products & Multi-Pipeline Setup",
+      pipelines: "Multi-Pipeline Kanban",
+      leaddb: "Dynamic Lead Database",
+      forms: "Multi-Product Form Builder",
       inbox: "WhatsApp & Gmail Inbox",
-      integrations: "Integrations & Dynamic Variables Hub",
-      ai: "AI Agent Configuration",
-      support: "Complaints & CSAT Feedback",
-      forms: "Lead Capture & Feedback Forms",
-      settings: "Deployment & Environment Status"
+      team: "Employees & AI Assignment Rules",
+      connect: "DB-Driven Integrations Hub",
+      support: "Complaints & CSAT Feedback"
     };
-    $("#pageTitle").textContent = titles[viewName] || "NEXORA CRM";
+    $("#pageTitle").textContent = titles[view] || "NEXORA CRM";
     renderCurrentView();
   }
 
   function renderCurrentView() {
+    if (state.currentView === "superadmin") renderSuperAdmin();
     if (state.currentView === "dashboard") renderDashboard();
-    if (state.currentView === "pipeline") renderPipeline();
-    if (state.currentView === "leads") renderLeadsTable();
+    if (state.currentView === "products") renderProducts();
+    if (state.currentView === "pipelines") renderPipelines();
+    if (state.currentView === "leaddb") renderLeadDB();
+    if (state.currentView === "forms") renderFormsView();
     if (state.currentView === "inbox") renderInbox();
-    if (state.currentView === "integrations") renderIntegrationsHub();
-    if (state.currentView === "ai") renderAiConfig();
-    if (state.currentView === "support") renderSupport();
-    if (state.currentView === "forms") renderFormBuilderInfo();
-    if (state.currentView === "settings") renderSettings();
+    if (state.currentView === "team") renderTeamView();
+    if (state.currentView === "connect") renderConnectView();
+    if (state.currentView === "support") renderSupportView();
   }
 
-  // ==================== 1. DASHBOARD (with Quick Dynamic WP & Mail Variables Panel) ====================
-  function renderDashboard() {
-    const total = state.leads.length;
-    const newStage = state.stages[0];
-    const wonStage = state.stages.find((s) => s.name.toLowerCase().includes("won")) || state.stages[state.stages.length - 1];
-    const openTickets = state.tickets.filter((t) => !["Resolved", "Closed"].includes(t.status)).length;
-    const avgCsat = state.feedbacks.length
-      ? (state.feedbacks.reduce((s, f) => s + Number(f.rating || 0), 0) / state.feedbacks.length).toFixed(1)
-      : "—";
-
-    const newCount = newStage ? state.leads.filter((l) => l.stage_id === newStage.id).length : 0;
-    const wonLeads = wonStage ? state.leads.filter((l) => l.stage_id === wonStage.id) : [];
-    const wonRev = wonLeads.reduce((sum, l) => sum + Number(l.deal_value || 0), 0);
-    const totalPipelineVal = state.leads.reduce((sum, l) => sum + Number(l.deal_value || 0), 0);
-
-    $("#kpiTotal").textContent = total;
-    $("#kpiTotalSub").textContent = "Pipeline: " + currency(totalPipelineVal);
-    $("#kpiNew").textContent = newCount;
-    $("#kpiRevenue").textContent = currency(wonRev);
-    $("#kpiTickets").textContent = openTickets;
-    $("#kpiCsat").textContent = avgCsat === "—" ? "—" : avgCsat + " / 5";
-
-    // Stage breakdown
-    const barsEl = $("#stageBreakdown");
-    barsEl.innerHTML = state.stages.map((st) => {
-      const stLeads = state.leads.filter((l) => l.stage_id === st.id);
-      const pct = total > 0 ? Math.round((stLeads.length / total) * 100) : 0;
-      const val = stLeads.reduce((s, l) => s + Number(l.deal_value || 0), 0);
-      return `
-        <div class="stage-bar-row">
-          <div class="stage-bar-meta">
-            <span>${escapeHtml(st.name)} (${stLeads.length})</span>
-            <span>${currency(val)} · ${pct}%</span>
-          </div>
-          <div class="stage-bar-track">
-            <div class="stage-bar-fill" style="width:${pct}%; background:${st.color || '#4f46e5'}"></div>
-          </div>
-        </div>`;
-    }).join("");
-
-    // Recent leads
-    const recentEl = $("#recentLeadsList");
-    const recent = state.leads.slice(0, 5);
-    recentEl.innerHTML = recent.length
-      ? recent.map((l) => `
-        <div style="display:flex; justify-content:space-between; align-items:center; padding:9px 0; border-bottom:1px solid #f1f5f9; cursor:pointer;" data-open-lead="${l.id}">
+  // ==================== VIEW 0: SUPER ADMIN ====================
+  function renderSuperAdmin() {
+    const el = $("#companiesList");
+    el.innerHTML = state.companies.length
+      ? state.companies.map((c) => `
+        <div style="display:flex; justify-content:space-between; align-items:center; padding:12px; border:1px solid var(--border); border-radius:11px; margin-bottom:10px; background:var(--bg-elevated);">
           <div>
-            <div style="font-weight:700;">${escapeHtml(l.name)}</div>
-            <div style="font-size:12px; color:#64748b;">${escapeHtml(l.source)} · ${escapeHtml(getStageName(l.stage_id))}</div>
+            <strong>${esc(c.name)}</strong>
+            <div style="font-size:11.5px; color:var(--text-muted);">${esc(c.industry)} · Plan: ${esc(c.plan)}</div>
           </div>
-          <div style="text-align:right;">
-            <div style="font-weight:700;">${currency(l.deal_value)}</div>
-            <span class="badge badge-${escapeHtml(l.priority)}">${escapeHtml(l.priority)}</span>
-          </div>
+          <button class="btn btn-sm ${c.id === state.activeCompanyId ? "btn-accent" : "btn-primary"}" data-enter-comp="${c.id}">
+            ${c.id === state.activeCompanyId ? "Active Workspace" : "Enter Workspace →"}
+          </button>
         </div>`).join("")
-      : '<div class="empty-state">No leads yet.</div>';
+      : '<div class="empty-state">No companies yet.</div>';
 
-    recentEl.querySelectorAll("[data-open-lead]").forEach((el) => {
-      el.addEventListener("click", () => openLeadDrawer(el.dataset.openLead));
-    });
-
-    // Dashboard Dynamic WP & Mail Variables Quick-Attach Section
-    renderDashboardDynamicVariables();
-  }
-
-  function renderDashboardDynamicVariables() {
-    const s = state.settings || {};
-    $("#dashWpStatus").textContent = s.wp_phone_id && s.wp_access_token ? "Active (DB)" : "Not Set in DB";
-    $("#dashWpStatus").className = "badge " + (s.wp_phone_id && s.wp_access_token ? "badge-Medium" : "badge-Low");
-    $("#dashMailStatus").textContent = (s.gmail_user && s.gmail_app_password) || s.mail_webhook_url ? "Active (DB)" : "Not Set in DB";
-    $("#dashMailStatus").className = "badge " + ((s.gmail_user && s.gmail_app_password) || s.mail_webhook_url ? "badge-Medium" : "badge-Low");
-
-    const customVars = Array.isArray(s.dynamic_variables) ? s.dynamic_variables : [];
-    const listEl = $("#dashDynamicVarsList");
-    listEl.innerHTML = customVars.map((v, idx) => `
-      <div class="var-row" data-var-idx="${idx}">
-        <input type="text" class="input var-key" value="${escapeHtml(v.key)}" placeholder="key_name" />
-        <input type="text" class="input var-label" value="${escapeHtml(v.label || "")}" placeholder="Display Label" />
-        <input type="text" class="input var-val" value="${escapeHtml(v.value)}" placeholder="Dynamic value..." />
-        <button type="button" class="btn btn-sm btn-danger btn-del-var" data-idx="${idx}">✕</button>
-      </div>
-    `).join("");
-
-    listEl.querySelectorAll(".btn-del-var").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const idx = Number(btn.dataset.idx);
-        state.settings.dynamic_variables.splice(idx, 1);
-        renderDashboardDynamicVariables();
+    el.querySelectorAll("[data-enter-comp]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        state.activeCompanyId = btn.dataset.enterComp;
+        state.activePipelineId = null;
+        await loadWorkspaceData(true);
+        switchView("dashboard");
       });
     });
+  }
 
-    // Populate quick variable preview chips
+  // ==================== VIEW 1: DASHBOARD ====================
+  function renderDashboard() {
+    const leads = visibleLeads();
+    const totalVal = leads.reduce((s, l) => s + Number(l.deal_value || 0), 0);
+    const aiCount = leads.filter((l) => l.assigned_type === "ai").length;
+    const empCount = leads.filter((l) => l.assigned_type === "employee").length;
+    const openTickets = state.tickets.filter((t) => !["Resolved", "Closed"].includes(t.status)).length;
+    const avgCsat = state.feedbacks.length ? (state.feedbacks.reduce((s, f) => s + Number(f.rating), 0) / state.feedbacks.length).toFixed(1) + " / 5" : "—";
+
+    $("#kpiTotal").textContent = leads.length;
+    $("#kpiPipelineVal").textContent = "Pipeline: " + currency(totalVal);
+    $("#kpiAiCount").textContent = aiCount;
+    $("#kpiEmpCount").textContent = empCount;
+    $("#kpiProdPipe").textContent = `${state.products.length} / ${state.pipelines.length}`;
+    $("#kpiCsat").textContent = avgCsat;
+    $("#kpiTicketsSub").textContent = `${openTickets} open tickets`;
+
+    // Dynamic WP & Mail Variables Studio
+    const s = state.settings || {};
+    $("#dashWpBadge").textContent = s.wp_phone_id && s.wp_access_token ? "WP: Connected (DB)" : "WP: Not Set";
+    $("#dashMailBadge").textContent = (s.gmail_user && s.gmail_app_password) || s.mail_webhook_url ? "Mail: Connected (DB)" : "Mail: Not Set";
+
+    const vars = Array.isArray(s.dynamic_variables) ? s.dynamic_variables : [];
+    const varList = $("#dashDynamicVarsList");
+    varList.innerHTML = vars.map((v, i) => `
+      <div class="var-row">
+        <input class="input var-key" value="${esc(v.key)}" placeholder="key_name" />
+        <input class="input var-label" value="${esc(v.label || "")}" placeholder="Label" />
+        <input class="input var-val" value="${esc(v.value)}" placeholder="Value" />
+        <button type="button" class="btn btn-sm btn-danger" data-del-var="${i}">✕</button>
+      </div>`).join("");
+    varList.querySelectorAll("[data-del-var]").forEach((b) => b.addEventListener("click", () => {
+      state.settings.dynamic_variables.splice(Number(b.dataset.delVar), 1);
+      renderDashboard();
+    }));
+
     renderVarChipBar($("#dashVarChips"), $("#dashQuickTestInput"));
-    updateDashVarPreview();
+    $("#dashQuickTestPreview").textContent = resolveVars($("#dashQuickTestInput").value);
+
+    // Product breakdown
+    const prodBars = $("#dashProductBars");
+    prodBars.innerHTML = state.products.length
+      ? state.products.map((p) => {
+          const pLeads = leads.filter((l) => l.product_id === p.id);
+          const pct = leads.length ? Math.round((pLeads.length / leads.length) * 100) : 0;
+          return `
+            <div class="stage-bar-row">
+              <div class="stage-bar-meta"><span>${esc(p.name)} (${pLeads.length})</span><span>${pct}%</span></div>
+              <div class="stage-bar-track"><div class="stage-bar-fill" style="width:${pct}%; background:${p.color || '#6366f1'}"></div></div>
+            </div>`;
+        }).join("")
+      : '<div class="empty-state">Add products to track product-wise funnel.</div>';
+
+    // Recent leads
+    const rec = $("#dashRecentLeads");
+    rec.innerHTML = leads.slice(0, 5).map((l) => `
+      <div style="display:flex; justify-content:space-between; align-items:center; padding:9px 0; border-bottom:1px solid var(--border); cursor:pointer;" data-open-lead="${l.id}">
+        <div>
+          <strong>${esc(l.name)}</strong>
+          <div style="font-size:11.5px; color:var(--text-muted);">${esc(getProductName(l.product_id))} · ${esc(getStageName(l.stage_id))}</div>
+        </div>
+        <div style="text-align:right;">
+          <span class="badge ${l.assigned_type === "ai" ? "badge-ai" : "badge-emp"}">${l.assigned_type === "ai" ? "🤖 AI Agent" : "👤 " + esc(l.assigned_name)}</span>
+          <div style="font-size:12px; font-weight:700; margin-top:3px;">${currency(l.deal_value)}</div>
+        </div>
+      </div>`).join("") || '<div class="empty-state">No leads yet.</div>';
+    rec.querySelectorAll("[data-open-lead]").forEach((el) => el.addEventListener("click", () => openLeadDrawer(el.dataset.openLead)));
   }
 
-  function updateDashVarPreview() {
-    const raw = $("#dashQuickTestInput").value;
-    $("#dashQuickTestPreview").textContent = resolveVariables(raw, state.leads[0]);
+  // ==================== VIEW 2: MULTIPLE PRODUCTS ====================
+  function renderProducts() {
+    $("#pipeProduct").innerHTML = '<option value="">All Products / General</option>' +
+      state.products.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join("");
+
+    const grid = $("#productsGrid");
+    grid.innerHTML = state.products.length
+      ? state.products.map((p) => {
+          const mappedPipes = state.pipelines.filter((pl) => pl.product_id === p.id);
+          const mappedForms = state.forms.filter((f) => f.product_id === p.id);
+          return `
+            <div class="card" style="padding:16px; border-top:3px solid ${p.color || '#6366f1'};">
+              <div style="display:flex; justify-content:space-between; align-items:flex-start;">
+                <div>
+                  <strong style="font-size:15px;">${esc(p.name)}</strong>
+                  <div style="font-size:11.5px; color:var(--text-muted); margin-top:2px;">${esc(p.category)} · ${currency(p.price)}</div>
+                </div>
+                <button class="btn btn-sm btn-danger" data-del-prod="${p.id}">✕</button>
+              </div>
+              <p style="font-size:12px; color:var(--text-muted); margin:10px 0;">${esc(p.description || "No description")}</p>
+              <div style="font-size:11.5px; display:flex; gap:6px; flex-wrap:wrap;">
+                <span class="badge badge-Medium">${mappedPipes.length} Pipeline(s)</span>
+                <span class="badge badge-ai">${mappedForms.length} Form(s)</span>
+              </div>
+            </div>`;
+        }).join("")
+      : '<div class="empty-state">No products created yet.</div>';
+
+    grid.querySelectorAll("[data-del-prod]").forEach((b) => b.addEventListener("click", async () => {
+      await window.NexoraDB.deleteProduct(b.dataset.delProd);
+      toast("Product deleted");
+      await loadWorkspaceData();
+    }));
   }
 
-  // ==================== 2. PIPELINE KANBAN ====================
-  function renderPipeline() {
+  // ==================== VIEW 3: MULTIPLE PIPELINES KANBAN ====================
+  function renderPipelines() {
+    const sel = $("#activePipelineSelect");
+    sel.innerHTML = state.pipelines.map((p) => `<option value="${p.id}">${esc(p.name)} (${esc(getProductName(p.product_id))})</option>`).join("");
+    if (state.activePipelineId) sel.value = state.activePipelineId;
+
+    const activePipe = state.pipelines.find((p) => p.id === state.activePipelineId);
+    $("#activePipelineProductBadge").textContent = activePipe ? "Product: " + getProductName(activePipe.product_id) : "No Pipeline";
+
+    const pipeStages = state.stages.filter((s) => s.pipeline_id === state.activePipelineId);
+    const leads = visibleLeads().filter((l) => l.pipeline_id === state.activePipelineId);
     const board = $("#kanbanBoard");
-    board.innerHTML = state.stages.map((st) => {
-      const colLeads = state.leads.filter((l) => l.stage_id === st.id);
-      const colSum = colLeads.reduce((s, l) => s + Number(l.deal_value || 0), 0);
-      const cardsHtml = colLeads.map((l) => `
+
+    if (!pipeStages.length) {
+      board.innerHTML = '<div class="empty-state">Create a pipeline and stages in Products tab.</div>';
+      return;
+    }
+
+    board.innerHTML = pipeStages.map((st) => {
+      const colLeads = leads.filter((l) => l.stage_id === st.id);
+      const colVal = colLeads.reduce((s, l) => s + Number(l.deal_value || 0), 0);
+      const cards = colLeads.map((l) => `
         <div class="lead-card" draggable="true" data-lead-id="${l.id}">
-          <div class="lead-card-top">
-            <div class="lead-name">${escapeHtml(l.name)}</div>
-            <span class="badge badge-${escapeHtml(l.priority)}">${escapeHtml(l.priority)}</span>
+          <div style="display:flex; justify-content:space-between; gap:6px;">
+            <div class="lead-name">${esc(l.name)}</div>
+            <span class="badge badge-${esc(l.priority)}">${esc(l.priority)}</span>
           </div>
           <div class="lead-meta">
-            ${l.phone ? `<span>📞 ${escapeHtml(l.phone)}</span>` : ""}
-            <span>🏷️ ${escapeHtml(l.source || "Manual")} · 🤖 ${escapeHtml((l.ai_mode || "hybrid").toUpperCase())}</span>
+            <span>📦 ${esc(getProductName(l.product_id))}</span>
+            <span>${l.assigned_type === "ai" ? "🤖 AI Agent" : "👤 " + esc(l.assigned_name)}</span>
           </div>
           <div class="lead-card-footer">
-            <span class="deal-val">${currency(l.deal_value)}</span>
+            <strong style="font-size:12.5px;">${currency(l.deal_value)}</strong>
             <div style="display:flex; gap:4px;">
-              <button class="btn btn-sm" data-chat-lead="${l.id}" title="Open WhatsApp/Email Inbox">💬</button>
-              <button class="btn btn-sm" data-open-lead="${l.id}">Details</button>
+              <button class="btn btn-sm" data-chat-lead="${l.id}">💬</button>
+              <button class="btn btn-sm" data-open-lead="${l.id}">Open</button>
             </div>
           </div>
-        </div>
-      `).join("");
+        </div>`).join("");
 
       return `
         <div class="kanban-col" data-stage-id="${st.id}">
-          <div class="kanban-col-header" style="border-bottom-color:${st.color || '#cbd5e1'}">
+          <div class="kanban-col-header" style="border-bottom-color:${st.color || '#6366f1'}">
             <div class="col-title-wrap">
-              <span class="col-dot" style="background:${st.color || '#4f46e5'}"></span>
-              <span>${escapeHtml(st.name)}</span>
+              <span class="col-dot" style="background:${st.color || '#6366f1'}"></span>
+              <span>${esc(st.name)}</span>
               <span class="col-count">${colLeads.length}</span>
             </div>
-            <span class="col-value">${currency(colSum)}</span>
+            <span style="font-size:11.5px; color:var(--text-muted);">${currency(colVal)}</span>
           </div>
-          <div class="kanban-list">${cardsHtml || '<div class="empty-state" style="padding:18px 8px;">Drop lead here</div>'}</div>
+          <div class="kanban-list">${cards || '<div class="empty-state" style="padding:16px 6px;">Drop lead here</div>'}</div>
         </div>`;
     }).join("");
 
-    board.querySelectorAll(".lead-card").forEach((card) => {
-      card.addEventListener("dragstart", () => { state.draggedLeadId = card.dataset.leadId; card.classList.add("dragging"); });
-      card.addEventListener("dragend", () => { card.classList.remove("dragging"); state.draggedLeadId = null; });
+    board.querySelectorAll(".lead-card").forEach((c) => {
+      c.addEventListener("dragstart", () => { state.draggedLeadId = c.dataset.leadId; c.classList.add("dragging"); });
+      c.addEventListener("dragend", () => { c.classList.remove("dragging"); state.draggedLeadId = null; });
     });
-
-    board.querySelectorAll("[data-open-lead]").forEach((btn) => {
-      btn.addEventListener("click", (e) => { e.stopPropagation(); openLeadDrawer(btn.dataset.openLead); });
-    });
-    board.querySelectorAll("[data-chat-lead]").forEach((btn) => {
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        state.inboxLeadId = btn.dataset.chatLead;
-        switchView("inbox");
-      });
-    });
-
+    board.querySelectorAll("[data-open-lead]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); openLeadDrawer(b.dataset.openLead); }));
+    board.querySelectorAll("[data-chat-lead]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); state.inboxLeadId = b.dataset.chatLead; switchView("inbox"); }));
     board.querySelectorAll(".kanban-col").forEach((col) => {
       col.addEventListener("dragover", (e) => { e.preventDefault(); col.classList.add("drag-over"); });
       col.addEventListener("dragleave", () => col.classList.remove("drag-over"));
       col.addEventListener("drop", async (e) => {
         e.preventDefault();
         col.classList.remove("drag-over");
-        const targetStageId = col.dataset.stageId;
-        const leadId = state.draggedLeadId;
-        const lead = state.leads.find((l) => l.id === leadId);
-        if (!lead || lead.stage_id === targetStageId) return;
+        const lead = state.leads.find((l) => l.id === state.draggedLeadId);
+        const newStageId = col.dataset.stageId;
+        if (!lead || lead.stage_id === newStageId) return;
         const oldStage = getStageName(lead.stage_id);
-        const newStage = getStageName(targetStageId);
-        lead.stage_id = targetStageId;
-        renderPipeline();
-        try {
-          await window.NexoraDB.updateLead(leadId, { stage_id: targetStageId });
-          await window.NexoraDB.addActivity(leadId, "stage_change", `Moved from "${oldStage}" to "${newStage}"`);
-          fireN8nEvent("stage_change", { lead, oldStage, newStage });
-          toast(`Moved ${lead.name} → ${newStage}`);
-        } catch (err) {
-          toast("Move failed: " + err.message, "error");
-          loadCoreData();
+        const newStage = getStageName(newStageId);
+        lead.stage_id = newStageId;
+        renderPipelines();
+        await window.NexoraDB.updateLead(lead.id, { stage_id: newStageId });
+        await window.NexoraDB.addActivity(state.activeCompanyId, lead.id, "stage_change", `Moved "${oldStage}" → "${newStage}"`, state.user.name);
+        toast(`Moved ${lead.name} → ${newStage}`);
+      });
+    });
+  }
+
+  // ==================== VIEW 4: SEPARATE DYNAMIC LEAD DB ====================
+  function renderLeadDB() {
+    // Populate filters
+    const pf = $("#dbFilterProduct"), ff = $("#dbFilterForm"), af = $("#dbFilterAssignee");
+    const pv = pf.value, fv = ff.value, av = af.value;
+    pf.innerHTML = '<option value="">All Products</option>' + state.products.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join("");
+    ff.innerHTML = '<option value="">All Forms (Auto Columns)</option>' + state.forms.map((f) => `<option value="${f.id}">${esc(f.name)}</option>`).join("");
+    af.innerHTML = '<option value="">All Assignees</option><option value="ai">🤖 AI Agent</option>' +
+      state.users.map((u) => `<option value="${u.id}">👤 ${esc(u.name)}</option>`).join("");
+    pf.value = pv; ff.value = fv; af.value = av;
+
+    const q = ($("#dbSearch").value || "").toLowerCase().trim();
+    const filtered = visibleLeads().filter((l) => {
+      const mP = !pf.value || l.product_id === pf.value;
+      const mF = !ff.value || l.form_id === ff.value;
+      const mA = !af.value || (af.value === "ai" ? l.assigned_type === "ai" : l.assigned_user_id === af.value);
+      const customStr = JSON.stringify(l.custom_fields || {}).toLowerCase();
+      const mQ = !q || [l.name, l.phone, l.email, l.source, l.assigned_name].some((x) => String(x || "").toLowerCase().includes(q)) || customStr.includes(q);
+      return mP && mF && mA && mQ;
+    });
+
+    // Determine dynamic columns from selected form OR union of all forms
+    const targetForms = ff.value ? state.forms.filter((f) => f.id === ff.value) : state.forms;
+    const dynCols = [];
+    const seenKeys = new Set();
+    targetForms.forEach((f) => {
+      (Array.isArray(f.fields) ? f.fields : []).forEach((fld) => {
+        if (fld.key && !seenKeys.has(fld.key)) {
+          seenKeys.add(fld.key);
+          dynCols.push({ key: fld.key, label: fld.label || fld.key });
         }
       });
     });
+
+    $("#leadDbHead").innerHTML = `<tr>
+      <th>Lead</th><th>Product / Stage</th><th>Assigned</th><th>Value</th>
+      ${dynCols.map((c) => `<th class="dynamic-col">${esc(c.label)}</th>`).join("")}
+      <th>Actions</th>
+    </tr>`;
+
+    $("#leadDbBody").innerHTML = filtered.length
+      ? filtered.map((l) => {
+          const cf = l.custom_fields || {};
+          return `<tr>
+            <td>
+              <strong style="cursor:pointer; color:var(--accent);" data-open-lead="${l.id}">${esc(l.name)}</strong>
+              <div style="font-size:11px; color:var(--text-muted);">${esc(l.phone || "")} ${l.email ? "· " + esc(l.email) : ""}</div>
+            </td>
+            <td>
+              <div>${esc(getProductName(l.product_id))}</div>
+              <div style="font-size:11px; color:var(--text-muted);">${esc(getStageName(l.stage_id))}</div>
+            </td>
+            <td><span class="badge ${l.assigned_type === "ai" ? "badge-ai" : "badge-emp"}">${l.assigned_type === "ai" ? "🤖 AI Agent" : "👤 " + esc(l.assigned_name)}</span></td>
+            <td><strong>${currency(l.deal_value)}</strong></td>
+            ${dynCols.map((c) => `<td>${esc(cf[c.key] || "—")}</td>`).join("")}
+            <td>
+              <div style="display:flex; gap:5px;">
+                <button class="btn btn-sm" data-chat-lead="${l.id}">💬</button>
+                <button class="btn btn-sm" data-open-lead="${l.id}">Open</button>
+              </div>
+            </td>
+          </tr>`;
+        }).join("")
+      : `<tr><td colspan="${5 + dynCols.length}" class="empty-state">No leads match your filters.</td></tr>`;
+
+    $("#leadDbBody").querySelectorAll("[data-open-lead]").forEach((el) => el.addEventListener("click", () => openLeadDrawer(el.dataset.openLead)));
+    $("#leadDbBody").querySelectorAll("[data-chat-lead]").forEach((el) => el.addEventListener("click", () => { state.inboxLeadId = el.dataset.chatLead; switchView("inbox"); }));
   }
 
-  // ==================== 3. ALL LEADS TABLE ====================
-  function renderLeadsTable() {
-    const q = ($("#searchLeads").value || "").toLowerCase().trim();
-    const stFilter = $("#filterStage").value;
-    const prioFilter = $("#filterPriority").value;
+  // ==================== VIEW 5: MULTIPLE DYNAMIC FORM BUILDER ====================
+  function renderFormsView() {
+    $("#fbProduct").innerHTML = state.products.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join("");
+    $("#fbPipeline").innerHTML = state.pipelines.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join("");
+    renderFormBuilderFields();
 
-    const filtered = state.leads.filter((l) => {
-      const matchQ = !q || [l.name, l.phone, l.email, l.source, l.assigned_to].some((v) => String(v || "").toLowerCase().includes(q));
-      const matchSt = !stFilter || l.stage_id === stFilter;
-      const matchPr = !prioFilter || l.priority === prioFilter;
-      return matchQ && matchSt && matchPr;
-    });
+    const listEl = $("#formsListContainer");
+    listEl.innerHTML = state.forms.length
+      ? state.forms.map((f) => {
+          const url = `${getBaseUrl()}form.html?form_id=${encodeURIComponent(f.id)}`;
+          return `
+            <div style="padding:14px; border:1px solid var(--border); border-radius:12px; margin-bottom:12px; background:var(--bg-elevated); border-left:4px solid ${f.accent_color || '#6366f1'};">
+              <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+                <div>
+                  <strong style="font-size:14px;">${esc(f.name)}</strong>
+                  <div style="font-size:11.5px; color:var(--text-muted); margin-top:2px;">
+                    Product: ${esc(getProductName(f.product_id))} · ${(f.fields || []).length} Custom Fields · ${f.submissions_count || 0} Submissions
+                  </div>
+                </div>
+                <div style="display:flex; gap:5px;">
+                  <button class="btn btn-sm" data-edit-form="${f.id}">Edit</button>
+                  <button class="btn btn-sm btn-danger" data-del-form="${f.id}">✕</button>
+                </div>
+              </div>
+              <div style="display:flex; gap:6px; margin-top:10px; flex-wrap:wrap;">
+                <a class="btn btn-sm btn-primary" href="${url}" target="_blank">Open Live Form ↗</a>
+                <button class="btn btn-sm" data-copy-url="${url}">Copy URL</button>
+                <button class="btn btn-sm" data-copy-iframe="${url}">Copy iFrame</button>
+              </div>
+            </div>`;
+        }).join("")
+      : '<div class="empty-state">No product forms built yet.</div>';
 
-    const tbody = $("#leadsTableBody");
-    if (!filtered.length) {
-      tbody.innerHTML = '<tr><td colspan="7" class="empty-state">No matching leads found.</td></tr>';
+    listEl.querySelectorAll("[data-edit-form]").forEach((b) => b.addEventListener("click", () => {
+      const f = state.forms.find((x) => x.id === b.dataset.editForm);
+      if (!f) return;
+      $("#fbEditorTitle").textContent = "Editing: " + f.name;
+      $("#fbFormId").value = f.id;
+      $("#fbName").value = f.name;
+      $("#fbProduct").value = f.product_id || "";
+      $("#fbPipeline").value = f.pipeline_id || "";
+      $("#fbSubmitLabel").value = f.submit_label || "Submit Inquiry";
+      $("#fbColor").value = f.accent_color || "#6366f1";
+      $("#fbDesc").value = f.description || "";
+      state.editingFormFields = JSON.parse(JSON.stringify(f.fields || []));
+      renderFormBuilderFields();
+    }));
+    listEl.querySelectorAll("[data-del-form]").forEach((b) => b.addEventListener("click", async () => {
+      await window.NexoraDB.deleteForm(b.dataset.delForm);
+      toast("Form deleted");
+      await loadWorkspaceData();
+    }));
+    listEl.querySelectorAll("[data-copy-url]").forEach((b) => b.addEventListener("click", () => { navigator.clipboard.writeText(b.dataset.copyUrl); toast("Form URL copied!"); }));
+    listEl.querySelectorAll("[data-copy-iframe]").forEach((b) => b.addEventListener("click", () => {
+      navigator.clipboard.writeText(`<iframe src="${b.dataset.copyIframe}" width="100%" height="620" frameborder="0" style="border-radius:14px;"></iframe>`);
+      toast("iFrame embed code copied!");
+    }));
+  }
+
+  function renderFormBuilderFields() {
+    const wrap = $("#fbFieldsContainer");
+    if (!state.editingFormFields.length) {
+      wrap.innerHTML = '<div class="empty-state" style="padding:14px;">Click "+ Add Field" to create custom placeholders for this product.</div>';
       return;
     }
-
-    tbody.innerHTML = filtered.map((l) => `
-      <tr>
-        <td>
-          <div style="font-weight:700; cursor:pointer; color:var(--brand);" data-open-lead="${l.id}">${escapeHtml(l.name)}</div>
-          <div style="font-size:12px; color:#64748b;">${escapeHtml(l.phone || "")} ${l.email ? "· " + escapeHtml(l.email) : ""}</div>
-        </td>
-        <td>${escapeHtml(getStageName(l.stage_id))}</td>
-        <td><span class="badge badge-${escapeHtml(l.priority)}">${escapeHtml(l.priority)}</span></td>
-        <td style="font-weight:700;">${currency(l.deal_value)}</td>
-        <td>${escapeHtml(l.source || "Manual")}</td>
-        <td><span class="badge badge-Medium">${escapeHtml((l.ai_mode || "hybrid").toUpperCase())}</span></td>
-        <td>
-          <div style="display:flex; gap:6px;">
-            <button class="btn btn-sm" data-chat-lead="${l.id}">Message</button>
-            <button class="btn btn-sm" data-open-lead="${l.id}">Open</button>
-          </div>
-        </td>
-      </tr>`).join("");
-
-    tbody.querySelectorAll("[data-open-lead]").forEach((el) => el.addEventListener("click", () => openLeadDrawer(el.dataset.openLead)));
-    tbody.querySelectorAll("[data-chat-lead]").forEach((el) => el.addEventListener("click", () => { state.inboxLeadId = el.dataset.chatLead; switchView("inbox"); }));
+    wrap.innerHTML = state.editingFormFields.map((fld, idx) => `
+      <div class="field-builder-row" data-fidx="${idx}">
+        <input class="input f-label" value="${esc(fld.label)}" placeholder="Field Label (e.g. Budget)" />
+        <select class="select f-type">
+          ${["text", "number", "select", "date", "textarea", "email", "tel", "checkbox"].map((t) => `<option value="${t}" ${fld.type === t ? "selected" : ""}>${t}</option>`).join("")}
+        </select>
+        <input class="input f-placeholder" value="${esc(fld.placeholder || "")}" placeholder="Placeholder text..." />
+        <input class="input f-options" value="${esc(fld.options || "")}" placeholder="Dropdown opts (a, b, c)" />
+        <label style="font-size:11px; display:flex; align-items:center; gap:4px;"><input type="checkbox" class="f-req" ${fld.required ? "checked" : ""} /> Req</label>
+        <button type="button" class="btn btn-sm btn-danger" data-rm-field="${idx}">✕</button>
+      </div>`).join("");
+    wrap.querySelectorAll("[data-rm-field]").forEach((b) => b.addEventListener("click", () => {
+      state.editingFormFields.splice(Number(b.dataset.rmField), 1);
+      renderFormBuilderFields();
+    }));
   }
 
-  // ==================== 4. OMNICHANNEL INBOX (WhatsApp + Gmail + AI Auto-Draft + Dynamic Variables) ====================
+  // ==================== VIEW 6: INBOX ====================
   async function renderInbox() {
-    if (!state.inboxLeadId && state.leads.length) {
-      state.inboxLeadId = state.leads[0].id;
-    }
-    const listEl = $("#inboxLeadList");
-    listEl.innerHTML = state.leads.length
-      ? state.leads.map((l) => `
-        <div class="inbox-item ${l.id === state.inboxLeadId ? "active" : ""}" data-inbox-lead="${l.id}">
-          <div style="display:flex; justify-content:space-between; align-items:center;">
-            <strong style="font-size:13.5px;">${escapeHtml(l.name)}</strong>
-            <span class="badge badge-${escapeHtml(l.priority)}" style="font-size:10px;">${escapeHtml((l.ai_mode || "hybrid").toUpperCase())}</span>
-          </div>
-          <div style="font-size:11.5px; color:#64748b; margin-top:3px;">${escapeHtml(l.phone || l.email || "No contact")}</div>
-        </div>`).join("")
-      : '<div class="empty-state">Add a lead first to start messaging.</div>';
+    const leads = visibleLeads();
+    if (!state.inboxLeadId && leads.length) state.inboxLeadId = leads[0].id;
+    const list = $("#inboxLeadList");
+    list.innerHTML = leads.map((l) => `
+      <div class="inbox-item ${l.id === state.inboxLeadId ? "active" : ""}" data-inb="${l.id}">
+        <div style="display:flex; justify-content:space-between;">
+          <strong>${esc(l.name)}</strong>
+          <span class="badge ${l.assigned_type === "ai" ? "badge-ai" : "badge-emp"}" style="font-size:9.5px;">${l.assigned_type === "ai" ? "AI" : "EMP"}</span>
+        </div>
+        <div style="font-size:11px; color:var(--text-muted); margin-top:2px;">${esc(getProductName(l.product_id))} · ${esc(l.phone || l.email || "")}</div>
+      </div>`).join("") || '<div class="empty-state">No leads.</div>';
+    list.querySelectorAll("[data-inb]").forEach((el) => el.addEventListener("click", () => { state.inboxLeadId = el.dataset.inb; renderInbox(); }));
 
-    listEl.querySelectorAll("[data-inbox-lead]").forEach((el) => {
-      el.addEventListener("click", () => {
-        state.inboxLeadId = el.dataset.inboxLead;
-        renderInbox();
-      });
-    });
-
-    const lead = state.leads.find((l) => l.id === state.inboxLeadId);
+    const lead = leads.find((l) => l.id === state.inboxLeadId);
     if (!lead) return;
-
     $("#chatLeadName").textContent = lead.name;
-    $("#chatLeadContact").textContent = `${lead.phone || "No phone"} · ${lead.email || "No email"} · ${getStageName(lead.stage_id)}`;
+    $("#chatLeadContact").textContent = `${lead.phone || "No phone"} · ${lead.email || "No email"} · ${getProductName(lead.product_id)}`;
     $("#chatAiModeSelect").value = lead.ai_mode || "hybrid";
-
-    // Channel toggle UI
     $("#btnChannelWp").classList.toggle("active", state.inboxChannel === "whatsapp");
     $("#btnChannelMail").classList.toggle("active", state.inboxChannel === "email");
     $("#mailSubjectWrap").style.display = state.inboxChannel === "email" ? "block" : "none";
 
-    // Populate templates for selected channel
-    const tplSel = $("#inboxTemplateSelect");
-    const chTemplates = state.templates.filter((t) => t.channel === state.inboxChannel);
-    tplSel.innerHTML = '<option value="">Load Template with Variables...</option>' +
-      chTemplates.map((t) => `<option value="${t.id}">${escapeHtml(t.name)} (${escapeHtml(t.category)})</option>`).join("");
-
-    // Render clickable dynamic variable chips for composer
+    const tpls = state.templates.filter((t) => t.channel === state.inboxChannel);
+    $("#inboxTemplateSelect").innerHTML = '<option value="">Load Template...</option>' + tpls.map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join("");
     renderVarChipBar($("#composerVarChips"), $("#composerBody"));
 
-    // Load messages on-click (quota friendly!)
-    const msgWrap = $("#chatMessages");
-    msgWrap.innerHTML = '<div class="empty-state">Loading conversation...</div>';
-    try {
-      const msgs = await window.NexoraDB.fetchMessages(lead.id);
-      if (!msgs.length) {
-        msgWrap.innerHTML = '<div class="empty-state">No WhatsApp or Email messages yet. Pick a template or use AI Draft below.</div>';
-      } else {
-        msgWrap.innerHTML = msgs.map((m) => `
-          <div class="msg-bubble ${m.direction} ${m.channel === "whatsapp" ? "wa" : ""}">
-            ${m.subject ? `<div style="font-weight:700; margin-bottom:4px; font-size:12px;">Subject: ${escapeHtml(m.subject)}</div>` : ""}
-            <div>${escapeHtml(m.body)}</div>
-            <div class="msg-meta">
-              <span>${m.channel.toUpperCase()}${m.is_ai ? " · 🤖 AI" : ""}</span>
-              <span>${formatDate(m.created_at)}</span>
-            </div>
-          </div>`).join("");
-        msgWrap.scrollTop = msgWrap.scrollHeight;
-      }
-    } catch (err) {
-      msgWrap.innerHTML = `<div class="empty-state">Failed to load messages: ${escapeHtml(err.message)}</div>`;
-    }
-  }
-
-  async function sendInboxMessage(e) {
-    e.preventDefault();
-    const lead = state.leads.find((l) => l.id === state.inboxLeadId);
-    if (!lead) return;
-
-    const rawBody = $("#composerBody").value.trim();
-    const rawSubject = $("#composerSubject").value.trim();
-    if (!rawBody) return;
-
-    // Resolve all {{variables}} dynamically before sending!
-    const finalBody = resolveVariables(rawBody, lead);
-    const finalSubject = resolveVariables(rawSubject, lead);
-    const s = state.settings || {};
-    const btn = $("#btnSendMessage");
-    btn.disabled = true;
-    btn.textContent = "Sending...";
-
-    try {
-      if (state.inboxChannel === "whatsapp") {
-        if (!lead.phone) throw new Error("This lead has no phone number.");
-        const res = await fetch("/api/send-whatsapp", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            to: lead.phone,
-            message: finalBody
-          })
-        });
-        const data = await res.json();
-        if (!res.ok || !data.ok) {
-          // Log as draft/fallback if credentials aren't live yet, but show exact API reason
-          throw new Error(data.error || "WhatsApp API error");
-        }
-        await window.NexoraDB.logMessage({ lead_id: lead.id, channel: "whatsapp", direction: "outbound", recipient: lead.phone, body: finalBody, status: "sent" });
-        await window.NexoraDB.addActivity(lead.id, "whatsapp", `Sent WhatsApp: ${finalBody.slice(0, 120)}`);
-        toast("WhatsApp message sent via Cloud API!");
-      } else {
-        if (!lead.email) throw new Error("This lead has no email address.");
-        const res = await fetch("/api/send-email", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            to: lead.email,
-            subject: finalSubject || `Follow-up from ${s.ai_business_name || "NEXORA"}`,
-            body: finalBody
-          })
-        });
-        const data = await res.json();
-        if (!res.ok || !data.ok) throw new Error(data.error || "Email delivery failed");
-        await window.NexoraDB.logMessage({ lead_id: lead.id, channel: "email", direction: "outbound", recipient: lead.email, subject: finalSubject, body: finalBody, status: "sent" });
-        await window.NexoraDB.addActivity(lead.id, "email", `Sent Email (${finalSubject}): ${finalBody.slice(0, 100)}`);
-        toast("Email sent successfully!");
-      }
-
-      $("#composerBody").value = "";
-      $("#composerSubject").value = "";
-      await renderInbox();
-    } catch (err) {
-      toast(err.message, "error");
-    } finally {
-      btn.disabled = false;
-      btn.textContent = "Send Message";
-    }
-  }
-
-  async function generateAiDraft() {
-    const lead = state.leads.find((l) => l.id === state.inboxLeadId);
-    if (!lead) return;
-    const s = state.settings || {};
-    const btn = $("#btnAiDraft");
-    btn.disabled = true;
-    btn.textContent = "🤖 Thinking...";
-
-    try {
-      const msgs = await window.NexoraDB.fetchMessages(lead.id);
-      const lastInbound = [...msgs].reverse().find((m) => m.direction === "inbound");
-
-      const res = await fetch("/api/ai-reply", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          channel: state.inboxChannel,
-          lead: { ...lead, stage_name: getStageName(lead.stage_id) },
-          customerMessage: lastInbound ? lastInbound.body : "",
-          dynamicVars: buildVariableMap(lead)
-        })
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) throw new Error(data.error || "AI generation failed");
-
-      $("#composerBody").value = data.reply;
-      if (data.needsHandover) {
-        toast("Handover Alert: Customer message may need human attention!", "error");
-      } else {
-        toast("AI personalized draft generated");
-      }
-    } catch (err) {
-      toast(err.message, "error");
-    } finally {
-      btn.disabled = false;
-      btn.textContent = "✨ AI Draft";
-    }
-  }
-
-  // ==================== 5. INTEGRATIONS & DYNAMIC VARIABLES HUB ====================
-  function renderIntegrationsHub() {
-    const s = state.settings || {};
-    $("#intWpPhoneId").value = s.wp_phone_id || "";
-    $("#intWpToken").value = s.wp_access_token || "";
-    $("#intWpVerify").value = s.wp_verify_token || "nexora_verify_123";
-    $("#intWpVersion").value = s.wp_api_version || "v27.0";
-    $("#intWpWebhookUrl").textContent = `${window.location.origin}/api/whatsapp-webhook`;
-
-    $("#intMailProvider").value = s.mail_provider || "gmail_smtp";
-    $("#intGmailUser").value = s.gmail_user || "";
-    $("#intGmailPass").value = s.gmail_app_password || "";
-    $("#intMailFromName").value = s.mail_from_name || "NEXORA Team";
-    $("#intMailWebhook").value = s.mail_webhook_url || "";
-    $("#intN8nWebhook").value = s.n8n_webhook_url || "";
-
-    // Render Templates List
-    const tplWrap = $("#templatesList");
-    tplWrap.innerHTML = state.templates.length
-      ? state.templates.map((t) => `
-        <div style="padding:12px; border:1px solid var(--border); border-radius:10px; margin-bottom:10px; background:#f8fafc;">
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-            <div>
-              <span class="badge ${t.channel === "whatsapp" ? "badge-Medium" : "badge-High"}">${t.channel.toUpperCase()}</span>
-              <strong style="margin-left:6px;">${escapeHtml(t.name)}</strong>
-              <span style="font-size:11.5px; color:#64748b; margin-left:6px;">${escapeHtml(t.category)}</span>
-            </div>
-            <button class="btn btn-sm btn-danger" data-del-tpl="${t.id}">Delete</button>
-          </div>
-          ${t.subject ? `<div style="font-size:12px; margin-top:6px; font-weight:600;">Subject: ${escapeHtml(t.subject)}</div>` : ""}
-          <div style="font-size:12.5px; color:#334155; margin-top:6px; white-space:pre-wrap;">${escapeHtml(t.body)}</div>
+    const msgs = await window.NexoraDB.fetchMessages(lead.id);
+    const wrap = $("#chatMessages");
+    wrap.innerHTML = msgs.length
+      ? msgs.map((m) => `
+        <div class="msg-bubble ${m.direction} ${m.channel === "whatsapp" ? "wa" : ""}">
+          ${m.subject ? `<div style="font-weight:700; font-size:11.5px; margin-bottom:4px;">${esc(m.subject)}</div>` : ""}
+          <div>${esc(m.body)}</div>
+          <div class="msg-meta"><span>${m.channel.toUpperCase()}${m.is_ai ? " · 🤖 AI" : ""}</span><span>${fmtDate(m.created_at)}</span></div>
         </div>`).join("")
-      : '<div class="empty-state">No templates saved yet.</div>';
+      : '<div class="empty-state">No messages yet. Use a template or click ✨ AI Draft.</div>';
+    wrap.scrollTop = wrap.scrollHeight;
+  }
 
-    tplWrap.querySelectorAll("[data-del-tpl]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        await window.NexoraDB.deleteTemplate(btn.dataset.delTpl);
-        state.templates = await window.NexoraDB.fetchTemplates();
-        renderIntegrationsHub();
-        toast("Template deleted");
-      });
-    });
+  // ==================== VIEW 7: TEAM & ASSIGNMENT RULES ====================
+  function renderTeamView() {
+    $("#ruleProduct").innerHTML = '<option value="">Any Product</option>' + state.products.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join("");
+    $("#ruleTargetUser").innerHTML = '<option value="">None / Auto</option>' + state.users.map((u) => `<option value="${u.id}">${esc(u.name)} (${u.role})</option>`).join("");
+
+    $("#employeesList").innerHTML = state.users.map((u) => `
+      <div style="display:flex; justify-content:space-between; align-items:center; padding:11px; border:1px solid var(--border); border-radius:10px; margin-bottom:8px; background:var(--bg-elevated);">
+        <div>
+          <strong>${esc(u.name)}</strong> <span class="badge badge-Medium">${esc(u.role)}</span>
+          <div style="font-size:11.5px; color:var(--text-muted);">${esc(u.email)} · ${esc(u.department)} · Skills: ${esc(u.skills || "-")}</div>
+        </div>
+        ${u.id !== state.user.id ? `<button class="btn btn-sm btn-danger" data-del-user="${u.id}">✕</button>` : ""}
+      </div>`).join("") || '<div class="empty-state">No team members.</div>';
+    $("#employeesList").querySelectorAll("[data-del-user]").forEach((b) => b.addEventListener("click", async () => {
+      await window.NexoraDB.deleteUser(b.dataset.delUser);
+      toast("Employee removed");
+      await loadWorkspaceData();
+    }));
+
+    $("#rulesList").innerHTML = state.rules.map((r) => `
+      <div style="display:flex; justify-content:space-between; align-items:center; padding:11px; border:1px solid var(--border); border-radius:10px; margin-bottom:8px; background:var(--bg-elevated);">
+        <div>
+          <span class="badge badge-ai">#${r.priority_order}</span> <strong style="margin-left:5px;">${esc(r.name)}</strong>
+          <div style="font-size:11.5px; color:var(--text-muted); margin-top:3px;">
+            Product: ${r.product_id ? esc(getProductName(r.product_id)) : "Any"} · Min: ${currency(r.min_deal_value)} → <strong>${esc(r.strategy.toUpperCase())}</strong>
+          </div>
+        </div>
+        <button class="btn btn-sm btn-danger" data-del-rule="${r.id}">✕</button>
+      </div>`).join("") || '<div class="empty-state">No assignment rules configured.</div>';
+    $("#rulesList").querySelectorAll("[data-del-rule]").forEach((b) => b.addEventListener("click", async () => {
+      await window.NexoraDB.deleteAssignmentRule(b.dataset.delRule);
+      toast("Rule deleted");
+      await loadWorkspaceData();
+    }));
+  }
+
+  // ==================== VIEW 8: CONNECT HUB ====================
+  function renderConnectView() {
+    const s = state.settings || {};
+    $("#cWpPhoneId").value = s.wp_phone_id || "";
+    $("#cWpVersion").value = s.wp_api_version || "v26.0";
+    $("#cWpVerify").value = s.wp_verify_token || "nexora_verify_123";
+    $("#cWpToken").value = s.wp_access_token || "";
+    $("#cWpCallback").textContent = `${window.location.origin}/api/whatsapp-webhook?company_id=${state.activeCompanyId || ""}`;
+
+    $("#cMailProvider").value = s.mail_provider || "gmail_smtp";
+    $("#cMailFrom").value = s.mail_from_name || "";
+    $("#cGmailUser").value = s.gmail_user || "";
+    $("#cGmailPass").value = s.gmail_app_password || "";
+    $("#cMailWebhook").value = s.mail_webhook_url || "";
+
+    $("#cAiProvider").value = s.ai_provider || "gemini";
+    $("#cAiModel").value = s.ai_model || "gemini-4-hydrogen";
+    $("#cAiKey").value = s.ai_api_key || "";
+    $("#cAiKb").value = s.ai_knowledge_base || "";
+    $("#cN8nUrl").value = s.n8n_webhook_url || "";
 
     renderVarChipBar($("#tplVarChips"), $("#tplBody"));
+    $("#templatesList").innerHTML = state.templates.map((t) => `
+      <div style="padding:11px; border:1px solid var(--border); border-radius:10px; margin-bottom:8px; background:var(--bg-elevated);">
+        <div style="display:flex; justify-content:space-between;">
+          <div><span class="badge badge-Medium">${t.channel.toUpperCase()}</span> <strong>${esc(t.name)}</strong></div>
+          <button class="btn btn-sm btn-danger" data-del-tpl="${t.id}">✕</button>
+        </div>
+        <div style="font-size:12px; color:var(--text-muted); margin-top:5px; white-space:pre-wrap;">${esc(t.body)}</div>
+      </div>`).join("") || '<div class="empty-state">No templates.</div>';
+    $("#templatesList").querySelectorAll("[data-del-tpl]").forEach((b) => b.addEventListener("click", async () => {
+      await window.NexoraDB.deleteTemplate(b.dataset.delTpl);
+      toast("Template deleted");
+      await loadWorkspaceData();
+    }));
   }
 
-  // ==================== 6. AI AGENT CONFIG ====================
-  function renderAiConfig() {
-    const s = state.settings || {};
-    $("#aiProvider").value = s.ai_provider || "gemini";
-    $("#aiApiKey").value = s.ai_api_key || "";
-    $("#aiModel").value = s.ai_model || "gemini-3.8-flash";
-    $("#aiBusinessName").value = s.ai_business_name || "";
-    $("#aiTone").value = s.ai_tone || "";
-    $("#aiKnowledgeBase").value = s.ai_knowledge_base || "";
-    $("#aiAutoReply").checked = Boolean(s.ai_auto_reply);
+  // ==================== VIEW 9: SUPPORT ====================
+  function renderSupportView() {
+    $("#ticketsTableBody").innerHTML = state.tickets.map((t) => `
+      <tr>
+        <td><strong>${esc(t.ticket_code)}</strong></td>
+        <td><strong>${esc(t.customer_name)}</strong><div style="font-size:11px; color:var(--text-muted);">${esc(t.contact)}</div></td>
+        <td>${esc(t.category)}</td>
+        <td>${esc(t.description)}</td>
+        <td><span class="badge badge-${esc(t.priority)}">${esc(t.priority)}</span></td>
+        <td>
+          <select class="select tkt-st" data-tid="${t.id}" style="width:auto; padding:4px 8px;">
+            ${["Open", "Assigned", "In Progress", "Waiting", "Resolved", "Closed"].map((st) => `<option ${t.status === st ? "selected" : ""}>${st}</option>`).join("")}
+          </select>
+        </td>
+        <td><button class="btn btn-sm" data-csat="${t.id}" data-cname="${esc(t.customer_name)}">Copy CSAT</button></td>
+      </tr>`).join("") || '<tr><td colspan="7" class="empty-state">No tickets.</td></tr>';
+
+    $("#ticketsTableBody").querySelectorAll(".tkt-st").forEach((s) => s.addEventListener("change", async () => {
+      await window.NexoraDB.updateTicket(s.dataset.tid, { status: s.value });
+      toast("Ticket updated");
+      await loadWorkspaceData();
+    }));
+    $("#ticketsTableBody").querySelectorAll("[data-csat]").forEach((b) => b.addEventListener("click", () => {
+      navigator.clipboard.writeText(`${getBaseUrl()}feedback.html?company_id=${encodeURIComponent(state.activeCompanyId)}&ticket_id=${encodeURIComponent(b.dataset.csat)}&name=${encodeURIComponent(b.dataset.cname)}`);
+      toast("CSAT Feedback Link copied!");
+    }));
+
+    $("#feedbackList").innerHTML = state.feedbacks.map((f) => `
+      <div style="padding:10px; border:1px solid var(--border); border-radius:10px; margin-bottom:8px; background:var(--bg-elevated);">
+        <div style="display:flex; justify-content:space-between;"><strong>${esc(f.customer_name)}</strong><span class="stars">${"★".repeat(f.rating)}${"☆".repeat(5 - f.rating)}</span></div>
+        <div style="font-size:12px; color:var(--text-muted); margin-top:4px;">${esc(f.comment)}</div>
+      </div>`).join("") || '<div class="empty-state">No feedbacks yet.</div>';
   }
 
-  // ==================== 7. COMPLAINTS & FEEDBACK (SUPPORT) ====================
-  function renderSupport() {
-    const tbody = $("#ticketsTableBody");
-    tbody.innerHTML = state.tickets.length
-      ? state.tickets.map((t) => `
-        <tr>
-          <td><strong>${escapeHtml(t.ticket_code)}</strong></td>
-          <td>
-            <div style="font-weight:700;">${escapeHtml(t.customer_name)}</div>
-            <div style="font-size:12px; color:#64748b;">${escapeHtml(t.contact || "-")}</div>
-          </td>
-          <td>${escapeHtml(t.category)}</td>
-          <td style="max-width:260px;">${escapeHtml(t.description)}</td>
-          <td><span class="badge badge-${escapeHtml(t.priority)}">${escapeHtml(t.priority)}</span></td>
-          <td>
-            <select class="select ticket-status-sel" data-tkt-id="${t.id}" style="padding:4px 8px; font-size:12px;">
-              ${["Open", "Assigned", "In Progress", "Waiting", "Resolved", "Closed"].map((st) => `<option value="${st}" ${t.status === st ? "selected" : ""}>${st}</option>`).join("")}
-            </select>
-          </td>
-          <td>
-            <button class="btn btn-sm" data-copy-csat="${t.id}" data-cust="${escapeHtml(t.customer_name)}">Copy CSAT Link</button>
-          </td>
-        </tr>`).join("")
-      : '<tr><td colspan="7" class="empty-state">No customer complaints logged.</td></tr>';
-
-    tbody.querySelectorAll(".ticket-status-sel").forEach((sel) => {
-      sel.addEventListener("change", async () => {
-        await window.NexoraDB.updateTicket(sel.dataset.tktId, { status: sel.value });
-        state.tickets = await window.NexoraDB.fetchTickets();
-        toast(`Ticket updated to ${sel.value}`);
-      });
-    });
-
-    tbody.querySelectorAll("[data-copy-csat]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const link = `${getBaseUrl()}feedback.html?ticket_id=${encodeURIComponent(btn.dataset.copyCsat)}&name=${encodeURIComponent(btn.dataset.cust)}`;
-        navigator.clipboard.writeText(link);
-        toast("Customer Feedback link copied!");
-      });
-    });
-
-    const fbList = $("#feedbackList");
-    fbList.innerHTML = state.feedbacks.length
-      ? state.feedbacks.map((f) => `
-        <div style="padding:12px; border:1px solid var(--border); border-radius:10px; margin-bottom:10px; background:#fff;">
-          <div style="display:flex; justify-content:space-between;">
-            <strong>${escapeHtml(f.customer_name)}</strong>
-            <span class="stars">${"★".repeat(f.rating)}${"☆".repeat(5 - f.rating)}</span>
-          </div>
-          <div style="font-size:13px; color:#334155; margin-top:5px;">${escapeHtml(f.comment || "No comment provided.")}</div>
-          <div style="font-size:11px; color:#94a3b8; margin-top:5px;">${formatDate(f.created_at)}</div>
-        </div>`).join("")
-      : '<div class="empty-state">No feedback submissions yet.</div>';
+  // ==================== DYNAMIC LEAD MODAL & DRAWER ====================
+  function renderLeadModalCustomFields(formId, existingCustom = {}) {
+    const f = state.forms.find((x) => x.id === formId);
+    const wrap = $("#leadModalCustomFields");
+    if (!f || !Array.isArray(f.fields) || !f.fields.length) {
+      wrap.innerHTML = "";
+      wrap.style.display = "none";
+      return;
+    }
+    wrap.style.display = "grid";
+    wrap.innerHTML = f.fields.map((fld) => {
+      const val = existingCustom[fld.key] || "";
+      let inp = "";
+      if (fld.type === "select") {
+        const opts = String(fld.options || "").split(",").map((o) => o.trim()).filter(Boolean);
+        inp = `<select class="select" data-mc-key="${fld.key}"><option value="">${esc(fld.placeholder || "Select")}</option>${opts.map((o) => `<option ${val === o ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+      } else if (fld.type === "textarea") {
+        inp = `<textarea class="textarea" rows="2" data-mc-key="${fld.key}" placeholder="${esc(fld.placeholder || "")}">${esc(val)}</textarea>`;
+      } else {
+        inp = `<input type="${fld.type || "text"}" class="input" data-mc-key="${fld.key}" value="${esc(val)}" placeholder="${esc(fld.placeholder || "")}" />`;
+      }
+      return `<div class="form-field"><label>${esc(fld.label)}</label>${inp}</div>`;
+    }).join("");
   }
 
-  // ==================== 8. FORMS & SETTINGS ====================
-  function renderFormBuilderInfo() {
-    const base = getBaseUrl();
-    const formUrl = base + "form.html?source=Website%20Form";
-    const fbUrl = base + "feedback.html";
-    $("#directFormUrl").textContent = formUrl;
-    $("#directFeedbackUrl").textContent = fbUrl;
-    $("#iframeEmbedCode").textContent = `<iframe\n  src="${formUrl}"\n  width="100%"\n  height="580"\n  style="border:1px solid #e2e8f0; border-radius:12px;"\n  frameborder="0">\n</iframe>`;
-  }
-
-  function renderSettings() {
-    const cfg = window.NexoraDB.getEnvConfig();
-    const isLive = window.NexoraDB.getMode() === "supabase";
-    $("#envStatusBadge").textContent = isLive ? "Connected via Vercel Environment Variables" : "Demo Mode (Env Vars Not Set)";
-    $("#envStatusBadge").className = "mode-pill " + (isLive ? "live" : "demo");
-    $("#envUrlDisplay").textContent = cfg.url || "Not configured";
-    $("#envKeyDisplay").textContent = cfg.key ? cfg.key.slice(0, 14) + "••••••••••••••••" : "Not configured";
-    $("#envOrgDisplay").textContent = cfg.orgId;
-  }
-
-  // ==================== MODALS & DRAWER ====================
   function openLeadModal(lead = null) {
     $("#leadModalTitle").textContent = lead ? "Edit Lead" : "Add New Lead";
     $("#leadId").value = lead ? lead.id : "";
     $("#leadName").value = lead ? lead.name : "";
-    $("#leadPhone").value = lead ? (lead.phone || "") : "";
-    $("#leadEmail").value = lead ? (lead.email || "") : "";
-    $("#leadStage").value = lead ? lead.stage_id : (state.stages[0] ? state.stages[0].id : "");
-    $("#leadValue").value = lead ? (lead.deal_value || 0) : "";
+    $("#leadPhone").value = lead ? lead.phone : "";
+    $("#leadEmail").value = lead ? lead.email : "";
+    $("#leadValue").value = lead ? lead.deal_value : "";
     $("#leadPriority").value = lead ? lead.priority : "Medium";
-    $("#leadSource").value = lead ? (lead.source || "Manual") : "Manual";
-    $("#leadAssigned").value = lead ? (lead.assigned_to || "Unassigned") : "Sales Team";
-    $("#leadNotes").value = lead ? (lead.notes || "") : "";
+    $("#leadNotes").value = lead ? lead.notes : "";
+
+    $("#leadProduct").innerHTML = state.products.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join("");
+    $("#leadPipeline").innerHTML = state.pipelines.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join("");
+    $("#leadFormSchema").innerHTML = '<option value="">None (Standard)</option>' + state.forms.map((f) => `<option value="${f.id}">${esc(f.name)}</option>`).join("");
+    $("#leadAssignSelect").innerHTML = '<option value="auto">⚡ Auto-Assign (Dynamic Rules)</option><option value="ai">🤖 AI Agent</option>' +
+      state.users.map((u) => `<option value="emp|${u.id}|${esc(u.name)}">👤 ${esc(u.name)}</option>`).join("");
+
+    if (lead) {
+      $("#leadProduct").value = lead.product_id || "";
+      $("#leadPipeline").value = lead.pipeline_id || "";
+      $("#leadFormSchema").value = lead.form_id || "";
+      $("#leadAssignSelect").value = lead.assigned_type === "ai" ? "ai" : (lead.assigned_user_id ? `emp|${lead.assigned_user_id}|${lead.assigned_name}` : "auto");
+    } else if (state.activePipelineId) {
+      $("#leadPipeline").value = state.activePipelineId;
+    }
+
+    populateModalStages(lead ? lead.stage_id : null);
+    renderLeadModalCustomFields($("#leadFormSchema").value, lead ? lead.custom_fields : {});
     $("#leadModalOverlay").classList.add("open");
   }
 
-  async function saveLeadForm(e) {
-    e.preventDefault();
-    const id = $("#leadId").value;
-    const stageId = $("#leadStage").value;
-    const stageObj = state.stages.find((s) => s.id === stageId);
-    const payload = {
-      pipeline_id: stageObj ? stageObj.pipeline_id : null,
-      stage_id: stageId,
-      name: $("#leadName").value,
-      phone: $("#leadPhone").value,
-      email: $("#leadEmail").value,
-      deal_value: Number($("#leadValue").value || 0),
-      priority: $("#leadPriority").value,
-      source: $("#leadSource").value,
-      assigned_to: $("#leadAssigned").value,
-      notes: $("#leadNotes").value
-    };
-    try {
-      if (id) {
-        await window.NexoraDB.updateLead(id, payload);
-        toast("Lead updated");
-      } else {
-        const created = await window.NexoraDB.createLead(payload);
-        await window.NexoraDB.addActivity(created.id, "note", `Lead created via ${payload.source}.`);
-        fireN8nEvent("new_lead", created);
-        toast("New lead created");
-      }
-      $("#leadModalOverlay").classList.remove("open");
-      await loadCoreData();
-    } catch (err) {
-      toast("Save failed: " + err.message, "error");
-    }
+  function populateModalStages(selectedStageId = null) {
+    const pid = $("#leadPipeline").value;
+    const sts = state.stages.filter((s) => s.pipeline_id === pid);
+    $("#leadStage").innerHTML = sts.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join("");
+    if (selectedStageId) $("#leadStage").value = selectedStageId;
   }
 
   async function openLeadDrawer(leadId) {
@@ -794,212 +788,383 @@
     if (!lead) return;
     state.selectedLeadId = leadId;
     $("#drawerLeadName").textContent = lead.name;
-    $("#drawerLeadMeta").innerHTML = `<span class="badge badge-${escapeHtml(lead.priority)}">${escapeHtml(lead.priority)}</span> <strong style="margin-left:8px;">${currency(lead.deal_value)}</strong>`;
+    $("#drawerLeadMeta").innerHTML = `<span class="badge badge-${esc(lead.priority)}">${esc(lead.priority)}</span> <span class="badge ${lead.assigned_type === "ai" ? "badge-ai" : "badge-emp"}" style="margin-left:6px;">${lead.assigned_type === "ai" ? "🤖 AI Agent" : "👤 " + esc(lead.assigned_name)}</span>`;
     $("#drawerInfo").innerHTML = `
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; font-size:13px; background:#f8fafc; padding:12px; border-radius:10px; border:1px solid var(--border);">
-        <div><span style="color:#64748b; display:block; font-size:11px;">Phone</span>${escapeHtml(lead.phone || "-")}</div>
-        <div><span style="color:#64748b; display:block; font-size:11px;">Email</span>${escapeHtml(lead.email || "-")}</div>
-        <div><span style="color:#64748b; display:block; font-size:11px;">Source</span>${escapeHtml(lead.source || "Manual")}</div>
-        <div><span style="color:#64748b; display:block; font-size:11px;">Stage</span>${escapeHtml(getStageName(lead.stage_id))}</div>
-        <div style="grid-column:1/-1;"><span style="color:#64748b; display:block; font-size:11px;">Notes</span>${escapeHtml(lead.notes || "No notes.")}</div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; background:var(--bg-elevated); padding:12px; border-radius:10px; border:1px solid var(--border); font-size:12.5px;">
+        <div><span style="color:var(--text-muted); font-size:10.5px; display:block;">Product</span>${esc(getProductName(lead.product_id))}</div>
+        <div><span style="color:var(--text-muted); font-size:10.5px; display:block;">Stage</span>${esc(getStageName(lead.stage_id))}</div>
+        <div><span style="color:var(--text-muted); font-size:10.5px; display:block;">Phone</span>${esc(lead.phone || "-")}</div>
+        <div><span style="color:var(--text-muted); font-size:10.5px; display:block;">Email</span>${esc(lead.email || "-")}</div>
+        <div><span style="color:var(--text-muted); font-size:10.5px; display:block;">Value</span><strong>${currency(lead.deal_value)}</strong></div>
+        <div><span style="color:var(--text-muted); font-size:10.5px; display:block;">Source</span>${esc(lead.source)}</div>
       </div>`;
+
+    const cf = lead.custom_fields || {};
+    const keys = Object.keys(cf);
+    $("#drawerCustomFields").innerHTML = keys.length
+      ? `<div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; background:rgba(6,182,212,0.08); padding:10px; border-radius:10px; border:1px solid rgba(6,182,212,0.25); font-size:12px;">
+          ${keys.map((k) => `<div><span style="color:var(--accent); font-size:10.5px; display:block; text-transform:uppercase;">${esc(k)}</span>${esc(cf[k])}</div>`).join("")}
+        </div>`
+      : '<div style="font-size:12px; color:var(--text-muted);">No custom form answers recorded.</div>';
+
     $("#leadDrawerOverlay").classList.add("open");
     const acts = await window.NexoraDB.fetchActivities(leadId);
-    $("#activityList").innerHTML = acts.length
-      ? acts.map((a) => `<div class="timeline-item"><div class="timeline-meta"><span class="timeline-type">${escapeHtml(a.type)}</span><span>${formatDate(a.created_at)}</span></div><div>${escapeHtml(a.content)}</div></div>`).join("")
-      : '<div class="empty-state" style="padding:12px;">No activities yet.</div>';
+    $("#activityList").innerHTML = acts.map((a) => `<div class="timeline-item"><div class="timeline-meta"><strong>${esc(a.type.toUpperCase())}</strong><span>${fmtDate(a.created_at)}</span></div><div>${esc(a.content)}</div></div>`).join("") || '<div class="empty-state" style="padding:12px;">No activities yet.</div>';
   }
 
-  function exportCsv() {
-    const headers = ["Name", "Phone", "Email", "Stage", "Priority", "Deal Value", "Source", "Assigned To"];
-    const rows = state.leads.map((l) => [l.name, l.phone, l.email, getStageName(l.stage_id), l.priority, l.deal_value, l.source, l.assigned_to].map((v) => '"' + String(v || "").replace(/"/g, '""') + '"').join(","));
-    const blob = new Blob([[headers.join(","), ...rows].join("\n")], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url; a.download = "nexora-v2-leads.csv"; a.click();
-    URL.revokeObjectURL(url);
-    toast("Exported leads CSV");
-  }
-
-  // ==================== EVENT WIRING ====================
+  // ==================== EVENT BINDINGS ====================
   function bindEvents() {
-    $$(".nav-btn").forEach((btn) => btn.addEventListener("click", () => switchView(btn.dataset.view)));
-    $("#modePill").addEventListener("click", () => switchView("settings"));
-    $("#btnRefresh").addEventListener("click", () => loadCoreData(true));
-    $("#btnAddLead").addEventListener("click", () => openLeadModal(null));
-    $("#btnCloseModal").addEventListener("click", () => $("#leadModalOverlay").classList.remove("open"));
-    $("#btnCancelModal").addEventListener("click", () => $("#leadModalOverlay").classList.remove("open"));
-    $("#leadForm").addEventListener("submit", saveLeadForm);
+    // Login & Quick Role Fill
+    $$("[data-quick-login]").forEach((b) => b.addEventListener("click", () => {
+      const [em, pw] = b.dataset.quickLogin.split("|");
+      $("#loginEmail").value = em;
+      $("#loginPass").value = pw;
+    }));
+    $("#loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const user = await window.NexoraDB.login($("#loginEmail").value, $("#loginPass").value);
+        toast(`Welcome back, ${user.name}!`);
+        await bootAuthenticated(user);
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+    $("#btnLogout").addEventListener("click", () => {
+      localStorage.removeItem(SESSION_KEY);
+      location.reload();
+    });
+
+    // Theme toggle
+    $("#btnToggleTheme").addEventListener("click", () => {
+      const cur = document.documentElement.getAttribute("data-theme") || "dark";
+      const next = cur === "dark" ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", next);
+      localStorage.setItem(THEME_KEY, next);
+    });
+
+    // Nav & Global
+    $$(".nav-btn[data-view]").forEach((b) => b.addEventListener("click", () => switchView(b.dataset.view)));
+    $("#btnRefresh").addEventListener("click", () => loadWorkspaceData(true));
+    $("#btnOpenNewLead").addEventListener("click", () => openLeadModal(null));
+
+    // Super Admin Company Form
+    $("#companyForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const comp = await window.NexoraDB.createCompanyWithAdmin({
+          name: $("#compName").value, industry: $("#compIndustry").value, plan: $("#compPlan").value,
+          adminName: $("#compAdminName").value, adminEmail: $("#compAdminEmail").value, adminPassword: $("#compAdminPass").value
+        });
+        e.target.reset();
+        state.companies = await window.NexoraDB.fetchCompanies();
+        renderSuperAdmin();
+        toast(`Company "${comp.name}" provisioned!`);
+      } catch (err) { toast(err.message, "error"); }
+    });
+
+    // Dashboard Dynamic Variables
+    $("#btnAddDynamicVar").addEventListener("click", () => {
+      if (!Array.isArray(state.settings.dynamic_variables)) state.settings.dynamic_variables = [];
+      state.settings.dynamic_variables.push({ key: "custom_key", label: "Custom Label", value: "" });
+      renderDashboard();
+    });
+    $("#btnSaveDynamicVars").addEventListener("click", async () => {
+      const vars = $$("#dashDynamicVarsList .var-row").map((r) => ({
+        key: r.querySelector(".var-key").value.trim().replace(/[^a-zA-Z0-9_]/g, "_"),
+        label: r.querySelector(".var-label").value.trim(),
+        value: r.querySelector(".var-val").value.trim()
+      })).filter((v) => v.key);
+      state.settings = await window.NexoraDB.saveSettings(state.activeCompanyId, { dynamic_variables: vars });
+      renderDashboard();
+      toast("Dynamic WP & Mail variables saved to DB!");
+    });
+    $("#dashQuickTestInput").addEventListener("input", () => { $("#dashQuickTestPreview").textContent = resolveVars($("#dashQuickTestInput").value); });
+
+    // Products & Pipelines
+    $("#productForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      await window.NexoraDB.createProduct(state.activeCompanyId, {
+        name: $("#prodName").value, category: $("#prodCategory").value, price: $("#prodPrice").value, color: $("#prodColor").value, description: $("#prodDesc").value
+      });
+      e.target.reset();
+      toast("Product created!");
+      await loadWorkspaceData();
+    });
+    $("#pipelineForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const stagesList = $("#pipeStagesInput").value.split(",").map((x) => x.trim()).filter(Boolean);
+      const pipe = await window.NexoraDB.createPipeline(state.activeCompanyId, {
+        name: $("#pipeName").value, product_id: $("#pipeProduct").value || null, stagesList
+      });
+      state.activePipelineId = pipe.id;
+      e.target.reset();
+      toast("Pipeline created!");
+      await loadWorkspaceData();
+    });
+    $("#activePipelineSelect").addEventListener("change", (e) => { state.activePipelineId = e.target.value; renderPipelines(); });
+    $("#btnGoCreatePipeline").addEventListener("click", () => switchView("products"));
+    $("#btnAddStageQuick").addEventListener("click", async () => {
+      if (!state.activePipelineId) return;
+      const name = prompt("Enter new stage name (e.g. Demo Completed):");
+      if (!name || !name.trim()) return;
+      await window.NexoraDB.addStage(state.activeCompanyId, state.activePipelineId, name.trim(), "#06b6d4");
+      toast("Stage added!");
+      await loadWorkspaceData();
+    });
+
+    // Lead DB filters & Auto-Assign
+    ["#dbSearch", "#dbFilterProduct", "#dbFilterForm", "#dbFilterAssignee"].forEach((s) => $(s).addEventListener("input", renderLeadDB));
+    $("#btnAutoAssignAll").addEventListener("click", async () => {
+      const unassigned = state.leads.filter((l) => l.assigned_type === "unassigned" || !l.assigned_name || l.assigned_name === "Unassigned");
+      if (!unassigned.length) return toast("All leads are already assigned!");
+      for (const l of unassigned) {
+        const res = await window.NexoraDB.resolveAssignment(state.activeCompanyId, l);
+        await window.NexoraDB.updateLead(l.id, { assigned_type: res.assigned_type, assigned_user_id: res.assigned_user_id, assigned_name: res.assigned_name, ai_mode: res.ai_mode });
+      }
+      toast(`Auto-assigned ${unassigned.length} lead(s)!`);
+      await loadWorkspaceData();
+    });
+    $("#btnExportDynamicCsv").addEventListener("click", () => {
+      const leads = visibleLeads();
+      const dynKeys = [...new Set(leads.flatMap((l) => Object.keys(l.custom_fields || {})))];
+      const headers = ["Name", "Phone", "Email", "Product", "Stage", "Assigned", "Value", ...dynKeys];
+      const rows = leads.map((l) => [l.name, l.phone, l.email, getProductName(l.product_id), getStageName(l.stage_id), l.assigned_name, l.deal_value, ...dynKeys.map((k) => (l.custom_fields || {})[k] || "")].map((v) => '"' + String(v || "").replace(/"/g, '""') + '"').join(","));
+      const blob = new Blob([[headers.join(","), ...rows].join("\n")], { type: "text/csv" });
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "nexora-dynamic-leads.csv"; a.click();
+      toast("Exported dynamic Lead DB CSV!");
+    });
+
+    // Dynamic Form Builder
+    $("#btnNewBlankForm").addEventListener("click", () => {
+      $("#fbEditorTitle").textContent = "Create New Product Form";
+      $("#fbFormId").value = "";
+      $("#formBuilderForm").reset();
+      state.editingFormFields = [];
+      renderFormBuilderFields();
+    });
+    $("#btnAddFormField").addEventListener("click", () => {
+      state.editingFormFields.push({ key: "field_" + (state.editingFormFields.length + 1), label: "New Field", type: "text", placeholder: "Enter value...", options: "", required: false });
+      renderFormBuilderFields();
+    });
+    $("#formBuilderForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fields = $$("#fbFieldsContainer .field-builder-row").map((row, idx) => {
+        const label = row.querySelector(".f-label").value.trim() || `Field ${idx + 1}`;
+        const key = label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || `field_${idx + 1}`;
+        return {
+          key, label,
+          type: row.querySelector(".f-type").value,
+          placeholder: row.querySelector(".f-placeholder").value.trim(),
+          options: row.querySelector(".f-options").value.trim(),
+          required: row.querySelector(".f-req").checked
+        };
+      });
+      await window.NexoraDB.saveForm(state.activeCompanyId, {
+        id: $("#fbFormId").value || null,
+        name: $("#fbName").value,
+        product_id: $("#fbProduct").value || null,
+        pipeline_id: $("#fbPipeline").value || null,
+        submit_label: $("#fbSubmitLabel").value,
+        accent_color: $("#fbColor").value,
+        description: $("#fbDesc").value,
+        fields
+      });
+      toast("Dynamic Form published!");
+      await loadWorkspaceData();
+    });
+
+    // Lead Modal
+    $("#btnCloseLeadModal").addEventListener("click", () => $("#leadModalOverlay").classList.remove("open"));
+    $("#btnCancelLeadModal").addEventListener("click", () => $("#leadModalOverlay").classList.remove("open"));
+    $("#leadPipeline").addEventListener("change", () => populateModalStages());
+    $("#leadFormSchema").addEventListener("change", (e) => renderLeadModalCustomFields(e.target.value, {}));
+    $("#leadForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const id = $("#leadId").value;
+      const customFields = {};
+      $$("#leadModalCustomFields [data-mc-key]").forEach((el) => { customFields[el.dataset.mcKey] = el.value; });
+      const assignVal = $("#leadAssignSelect").value;
+      let assignObj = { assigned_type: "auto" };
+      if (assignVal === "ai") assignObj = { assigned_type: "ai", assigned_user_id: null, assigned_name: "AI Agent", ai_mode: "ai" };
+      else if (assignVal.startsWith("emp|")) {
+        const [, uid, uname] = assignVal.split("|");
+        assignObj = { assigned_type: "employee", assigned_user_id: uid, assigned_name: uname, ai_mode: "hybrid" };
+      }
+
+      const payload = {
+        name: $("#leadName").value, phone: $("#leadPhone").value, email: $("#leadEmail").value,
+        product_id: $("#leadProduct").value || null, pipeline_id: $("#leadPipeline").value || null,
+        stage_id: $("#leadStage").value || null, form_id: $("#leadFormSchema").value || null,
+        deal_value: Number($("#leadValue").value || 0), priority: $("#leadPriority").value,
+        notes: $("#leadNotes").value, custom_fields: customFields, ...assignObj
+      };
+      if (id) {
+        if (payload.assigned_type === "auto") delete payload.assigned_type;
+        await window.NexoraDB.updateLead(id, payload);
+        toast("Lead updated!");
+      } else {
+        const { lead } = await window.NexoraDB.createLead(state.activeCompanyId, payload, assignVal === "auto");
+        await window.NexoraDB.addActivity(state.activeCompanyId, lead.id, "note", `Lead added & assigned to ${lead.assigned_name}.`, state.user.name);
+        toast(`Lead created & assigned to ${lead.assigned_name}!`);
+      }
+      $("#leadModalOverlay").classList.remove("open");
+      await loadWorkspaceData();
+    });
 
     // Drawer
     $("#btnCloseDrawer").addEventListener("click", () => $("#leadDrawerOverlay").classList.remove("open"));
     $("#btnEditDrawerLead").addEventListener("click", () => { const l = state.leads.find((x) => x.id === state.selectedLeadId); if (l) openLeadModal(l); });
+    $("#btnDrawerInbox").addEventListener("click", () => { state.inboxLeadId = state.selectedLeadId; $("#leadDrawerOverlay").classList.remove("open"); switchView("inbox"); });
     $("#btnDeleteDrawerLead").addEventListener("click", async () => {
-      if (!state.selectedLeadId) return;
       await window.NexoraDB.deleteLead(state.selectedLeadId);
       $("#leadDrawerOverlay").classList.remove("open");
       toast("Lead deleted");
-      await loadCoreData();
+      await loadWorkspaceData();
     });
     $("#activityForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const content = $("#activityContent").value.trim();
-      if (!content || !state.selectedLeadId) return;
-      await window.NexoraDB.addActivity(state.selectedLeadId, $("#activityType").value, content);
+      await window.NexoraDB.addActivity(state.activeCompanyId, state.selectedLeadId, $("#activityType").value, $("#activityContent").value, state.user.name);
       $("#activityContent").value = "";
       openLeadDrawer(state.selectedLeadId);
       toast("Activity logged");
     });
 
-    // Dashboard Dynamic Variables Add & Save
-    $("#btnAddDynamicVar").addEventListener("click", () => {
-      if (!Array.isArray(state.settings.dynamic_variables)) state.settings.dynamic_variables = [];
-      state.settings.dynamic_variables.push({ key: "new_var", label: "Custom Label", value: "" });
-      renderDashboardDynamicVariables();
-    });
-
-    $("#btnSaveDynamicVars").addEventListener("click", async () => {
-      const rows = $$("#dashDynamicVarsList .var-row");
-      const vars = rows.map((row) => ({
-        key: row.querySelector(".var-key").value.trim().replace(/[^a-zA-Z0-9_]/g, "_"),
-        label: row.querySelector(".var-label").value.trim(),
-        value: row.querySelector(".var-val").value.trim()
-      })).filter((v) => v.key);
-      try {
-        state.settings = await window.NexoraDB.saveSettings({ ...state.settings, dynamic_variables: vars });
-        renderDashboardDynamicVariables();
-        toast("Dynamic WP & Mail variables saved!");
-      } catch (err) {
-        toast("Save failed: " + err.message, "error");
-      }
-    });
-
-    $("#dashQuickTestInput").addEventListener("input", updateDashVarPreview);
-    $("#btnOpenIntegrationsFromDash").addEventListener("click", () => switchView("integrations"));
-
-    // Leads filters
-    $("#searchLeads").addEventListener("input", renderLeadsTable);
-    $("#filterStage").addEventListener("change", renderLeadsTable);
-    $("#filterPriority").addEventListener("change", renderLeadsTable);
-    $("#btnExportCsv").addEventListener("click", exportCsv);
-
-    // Inbox controls
+    // Inbox Send & AI Draft
     $("#btnChannelWp").addEventListener("click", () => { state.inboxChannel = "whatsapp"; renderInbox(); });
     $("#btnChannelMail").addEventListener("click", () => { state.inboxChannel = "email"; renderInbox(); });
     $("#inboxTemplateSelect").addEventListener("change", (e) => {
       const tpl = state.templates.find((t) => t.id === e.target.value);
       const lead = state.leads.find((l) => l.id === state.inboxLeadId);
       if (!tpl) return;
-      $("#composerSubject").value = resolveVariables(tpl.subject || "", lead);
-      $("#composerBody").value = resolveVariables(tpl.body || "", lead);
+      $("#composerSubject").value = resolveVars(tpl.subject || "", lead);
+      $("#composerBody").value = resolveVars(tpl.body || "", lead);
     });
     $("#chatAiModeSelect").addEventListener("change", async (e) => {
       if (!state.inboxLeadId) return;
       await window.NexoraDB.updateLead(state.inboxLeadId, { ai_mode: e.target.value });
-      const l = state.leads.find((x) => x.id === state.inboxLeadId);
-      if (l) l.ai_mode = e.target.value;
-      toast(`Conversation mode set to ${e.target.value.toUpperCase()}`);
-      renderInbox();
+      toast("Conversation mode updated");
+      await loadWorkspaceData();
     });
-    $("#composerForm").addEventListener("submit", sendInboxMessage);
-    $("#btnAiDraft").addEventListener("click", generateAiDraft);
+    $("#btnAiDraft").addEventListener("click", async () => {
+      const lead = state.leads.find((l) => l.id === state.inboxLeadId);
+      if (!lead) return;
+      const btn = $("#btnAiDraft"); btn.disabled = true; btn.textContent = "🤖 Thinking...";
+      try {
+        const msgs = await window.NexoraDB.fetchMessages(lead.id);
+        const lastIn = [...msgs].reverse().find((m) => m.direction === "inbound");
+        const r = await fetch("/api/ai-reply", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            companyId: state.activeCompanyId, channel: state.inboxChannel,
+            lead: { ...lead, product_name: getProductName(lead.product_id), stage_name: getStageName(lead.stage_id) },
+            customerMessage: lastIn?.body || "", dynamicVars: buildVariableMap(lead)
+          })
+        });
+        const data = await r.json();
+        if (!r.ok || !data.ok) throw new Error(data.error || "AI error");
+        $("#composerBody").value = data.reply;
+        toast(data.needsHandover ? "Handover Alert: Customer needs human attention!" : "AI personalized draft ready", data.needsHandover ? "error" : "success");
+      } catch (err) { toast(err.message, "error"); }
+      finally { btn.disabled = false; btn.textContent = "✨ AI Draft"; }
+    });
+    $("#composerForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const lead = state.leads.find((l) => l.id === state.inboxLeadId);
+      if (!lead) return;
+      const body = resolveVars($("#composerBody").value.trim(), lead);
+      const subject = resolveVars($("#composerSubject").value.trim(), lead);
+      const btn = $("#btnSendMessage"); btn.disabled = true; btn.textContent = "Sending...";
+      try {
+        const endpoint = state.inboxChannel === "whatsapp" ? "/api/send-whatsapp" : "/api/send-email";
+        const payload = state.inboxChannel === "whatsapp"
+          ? { companyId: state.activeCompanyId, to: lead.phone, message: body }
+          : { companyId: state.activeCompanyId, to: lead.email, subject, body };
+        const r = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+        const data = await r.json();
+        if (!r.ok || !data.ok) throw new Error(data.error || "Delivery failed");
+        await window.NexoraDB.logMessage(state.activeCompanyId, { lead_id: lead.id, channel: state.inboxChannel, direction: "outbound", recipient: state.inboxChannel === "whatsapp" ? lead.phone : lead.email, subject, body });
+        $("#composerBody").value = ""; $("#composerSubject").value = "";
+        toast("Message sent!");
+        renderInbox();
+      } catch (err) { toast(err.message, "error"); }
+      finally { btn.disabled = false; btn.textContent = "Send"; }
+    });
 
-    // Integrations Hub Save
-    $("#integrationsForm").addEventListener("submit", async (e) => {
+    // Team & Rules
+    $("#employeeForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       try {
-        state.settings = await window.NexoraDB.saveSettings({
-          ...state.settings,
-          wp_phone_id: $("#intWpPhoneId").value.trim(),
-          wp_access_token: $("#intWpToken").value.trim(),
-          wp_verify_token: $("#intWpVerify").value.trim(),
-          wp_api_version: $("#intWpVersion").value.trim() || "v27.0",
-          mail_provider: $("#intMailProvider").value,
-          gmail_user: $("#intGmailUser").value.trim(),
-          gmail_app_password: $("#intGmailPass").value.trim(),
-          mail_from_name: $("#intMailFromName").value.trim(),
-          mail_webhook_url: $("#intMailWebhook").value.trim(),
-          n8n_webhook_url: $("#intN8nWebhook").value.trim()
+        await window.NexoraDB.createUser(state.activeCompanyId, {
+          name: $("#empName").value, email: $("#empEmail").value, password: $("#empPass").value,
+          role: $("#empRole").value, department: $("#empDept").value, skills: $("#empSkills").value
         });
-        toast("WhatsApp, Mail & n8n integrations saved!");
-      } catch (err) {
-        toast("Failed to save: " + err.message, "error");
-      }
+        e.target.reset();
+        toast("Employee login created!");
+        await loadWorkspaceData();
+      } catch (err) { toast(err.message, "error"); }
+    });
+    $("#ruleForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      await window.NexoraDB.createAssignmentRule(state.activeCompanyId, {
+        name: $("#ruleName").value, product_id: $("#ruleProduct").value || null, min_deal_value: $("#ruleMinVal").value,
+        strategy: $("#ruleStrategy").value, target_user_id: $("#ruleTargetUser").value || null,
+        priority_order: $("#ruleOrder").value, source_match: $("#ruleSource").value
+      });
+      e.target.reset();
+      toast("Assignment rule saved!");
+      await loadWorkspaceData();
     });
 
+    // Connect Hub & Templates
+    $("#connectForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      state.settings = await window.NexoraDB.saveSettings(state.activeCompanyId, {
+        wp_phone_id: $("#cWpPhoneId").value.trim(), wp_api_version: $("#cWpVersion").value.trim() || "v26.0",
+        wp_verify_token: $("#cWpVerify").value.trim(), wp_access_token: $("#cWpToken").value.trim(),
+        mail_provider: $("#cMailProvider").value, mail_from_name: $("#cMailFrom").value.trim(),
+        gmail_user: $("#cGmailUser").value.trim(), gmail_app_password: $("#cGmailPass").value.trim(),
+        mail_webhook_url: $("#cMailWebhook").value.trim(),
+        ai_provider: $("#cAiProvider").value, ai_model: $("#cAiModel").value.trim() || "gemini-4-hydrogen",
+        ai_api_key: $("#cAiKey").value.trim(), ai_knowledge_base: $("#cAiKb").value.trim(),
+        n8n_webhook_url: $("#cN8nUrl").value.trim()
+      });
+      toast("All integrations saved dynamically to DB!");
+    });
     $("#templateForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      try {
-        await window.NexoraDB.saveTemplate({
-          channel: $("#tplChannel").value,
-          category: $("#tplCategory").value,
-          name: $("#tplName").value,
-          waba_template_name: $("#tplWabaName").value,
-          subject: $("#tplSubject").value,
-          body: $("#tplBody").value
-        });
-        e.target.reset();
-        state.templates = await window.NexoraDB.fetchTemplates();
-        renderIntegrationsHub();
-        toast("Template saved!");
-      } catch (err) {
-        toast("Template save error: " + err.message, "error");
-      }
+      await window.NexoraDB.saveTemplate(state.activeCompanyId, {
+        channel: $("#tplChannel").value, category: $("#tplCategory").value,
+        name: $("#tplName").value, subject: $("#tplSubject").value, body: $("#tplBody").value
+      });
+      e.target.reset();
+      toast("Template saved!");
+      await loadWorkspaceData();
     });
 
-    // AI Config Save
-    $("#aiConfigForm").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      try {
-        state.settings = await window.NexoraDB.saveSettings({
-          ...state.settings,
-          ai_provider: $("#aiProvider").value,
-          ai_api_key: $("#aiApiKey").value.trim(),
-          ai_model: $("#aiModel").value.trim(),
-          ai_business_name: $("#aiBusinessName").value.trim(),
-          ai_tone: $("#aiTone").value.trim(),
-          ai_knowledge_base: $("#aiKnowledgeBase").value.trim(),
-          ai_auto_reply: $("#aiAutoReply").checked
-        });
-        toast("AI Agent configuration saved!");
-      } catch (err) {
-        toast("Save failed: " + err.message, "error");
-      }
-    });
-
-    // Support Ticket Form
+    // Support
     $("#ticketForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      try {
-        const created = await window.NexoraDB.createTicket({
-          customer_name: $("#tktCustomer").value,
-          contact: $("#tktContact").value,
-          category: $("#tktCategory").value,
-          priority: $("#tktPriority").value,
-          description: $("#tktDesc").value
-        });
-        fireN8nEvent("ticket_created", created);
-        e.target.reset();
-        state.tickets = await window.NexoraDB.fetchTickets();
-        renderSupport();
-        toast(`Ticket ${created.ticket_code} created!`);
-      } catch (err) {
-        toast("Ticket error: " + err.message, "error");
-      }
+      await window.NexoraDB.createTicket(state.activeCompanyId, {
+        customer_name: $("#tktCustomer").value, contact: $("#tktContact").value,
+        category: $("#tktCategory").value, priority: $("#tktPriority").value, description: $("#tktDesc").value
+      });
+      e.target.reset();
+      toast("Support ticket created!");
+      await loadWorkspaceData();
     });
-
-    // Forms & Settings copy buttons
-    $("#btnCopyEmbed").addEventListener("click", () => { navigator.clipboard.writeText($("#iframeEmbedCode").textContent); toast("Embed code copied!"); });
-    $("#btnCopyFormUrl").addEventListener("click", () => { navigator.clipboard.writeText($("#directFormUrl").textContent); toast("Form URL copied!"); });
-    $("#btnCopyFeedbackUrl").addEventListener("click", () => { navigator.clipboard.writeText($("#directFeedbackUrl").textContent); toast("Feedback URL copied!"); });
-    $("#btnTestEnv").addEventListener("click", async () => { const res = await window.NexoraDB.testConnection(); toast(res.message, res.ok ? "success" : "error"); });
-    $("#btnResetDemo").addEventListener("click", async () => { window.NexoraDB.resetDemoData(); toast("Demo data reset"); await loadCoreData(); });
   }
 
   document.addEventListener("DOMContentLoaded", async () => {
+    const savedTheme = localStorage.getItem(THEME_KEY) || "dark";
+    document.documentElement.setAttribute("data-theme", savedTheme);
     window.NexoraDB.init();
-    updateModePill();
     bindEvents();
-    await loadCoreData();
+
+    const savedUser = localStorage.getItem(SESSION_KEY);
+    if (savedUser) {
+      try { await bootAuthenticated(JSON.parse(savedUser)); }
+      catch { localStorage.removeItem(SESSION_KEY); }
+    }
   });
 })();

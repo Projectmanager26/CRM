@@ -1,8 +1,8 @@
 /**
- * NEXORA CRM V2.1 — Vercel Build Script
- * ONLY Supabase DB connection lives in Vercel Environment Variables.
- * All integration keys (WhatsApp, Gmail, AI, n8n) & dynamic variables live in Supabase DB
- * and are changed dynamically from the CRM panel without redeploying.
+ * NEXORA CRM V3.0 — Vercel Build Script
+ * ONLY Supabase DB connection comes from Vercel Environment Variables.
+ * All multi-tenant companies, users, products, pipelines, forms, assignment rules,
+ * WhatsApp, Gmail, AI, n8n credentials & dynamic {{variables}} live in Supabase DB.
  */
 const fs = require("fs");
 const path = require("path");
@@ -26,19 +26,18 @@ if (fs.existsSync(envPath)) {
 
 const config = {
   APP_NAME: "NEXORA CRM",
-  VERSION: "2.1.0",
+  VERSION: "3.0.0",
   CURRENCY_SYMBOL: process.env.CURRENCY_SYMBOL || "₹",
-  ORG_ID: process.env.ORG_ID || "default_org",
   SUPABASE_URL: (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim(),
   SUPABASE_ANON_KEY: (process.env.SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || "").trim()
 };
 
 const outPath = path.join(__dirname, "public", "js", "config.js");
-const output = `// Auto-generated at build time. Only Supabase DB connection comes from Vercel Env.\nwindow.NEXORA_CONFIG = ${JSON.stringify(config, null, 2)};\n`;
+const output = `// Auto-generated at build time from Vercel Environment Variables.\nwindow.NEXORA_CONFIG = ${JSON.stringify(config, null, 2)};\n`;
 fs.writeFileSync(outPath, output, "utf8");
 
 if (config.SUPABASE_URL && config.SUPABASE_ANON_KEY) {
-  console.log("[NEXORA V2.1 Build] Injected Supabase DB config from Vercel Env.");
+  console.log("[NEXORA V3 Build] Injected Supabase DB connection from Vercel Env.");
 } else {
-  console.log("[NEXORA V2.1 Build] Notice: SUPABASE_URL / SUPABASE_ANON_KEY not set. Booting in Demo Mode.");
+  console.log("[NEXORA V3 Build] Notice: SUPABASE_URL / SUPABASE_ANON_KEY not set. Booting in Demo Mode.");
 }

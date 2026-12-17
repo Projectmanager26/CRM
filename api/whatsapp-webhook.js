@@ -1,106 +1,69 @@
-/**
- * Vercel Serverless Function: /api/whatsapp-webhook
- * Reads Verify Token & n8n Webhook URL dynamically from Supabase DB (workspace_settings).
- * Change Verify Token in the CRM Connect Panel -> takes effect immediately with zero redeploy!
- */
-const { getSupabaseEnv, fetchDbSettings } = require("./_db");
+const { getSupabaseEnv, fetchCompanySettings } = require("./_db");
 
 module.exports = async function handler(req, res) {
-  const dbSettings = await fetchDbSettings();
-  const verifyToken = String(dbSettings?.wp_verify_token || "nexora_verify_123").trim();
+  const companyId = req.query.company_id || null;
+  const s = await fetchCompanySettings(companyId);
+  const verifyToken = String(s?.wp_verify_token || "nexora_verify_123").trim();
 
-  // 1. Meta Webhook Verification (GET)
   if (req.method === "GET") {
-    const mode = req.query["hub.mode"];
-    const token = req.query["hub.verify_token"];
-    const challenge = req.query["hub.challenge"];
-    if (mode === "subscribe" && token === verifyToken) {
-      return res.status(200).send(challenge);
+    if (req.query["hub.mode"] === "subscribe" && req.query["hub.verify_token"] === verifyToken) {
+      return res.status(200).send(req.query["hub.challenge"]);
     }
     return res.status(403).send("Verification failed");
   }
 
-  // 2. Incoming WhatsApp Message (POST)
   if (req.method === "POST") {
     try {
-      const entry = req.body?.entry?.[0];
-      const change = entry?.changes?.[0]?.value;
+      const change = req.body?.entry?.[0]?.changes?.[0]?.value;
       const msg = change?.messages?.[0];
       if (!msg) return res.status(200).json({ ok: true, ignored: true });
 
       const fromPhone = msg.from;
-      const textBody = msg.text?.body || `[${msg.type} message]`;
+      const textBody = msg.text?.body || `[${msg.type}]`;
       const contactName = change?.contacts?.[0]?.profile?.name || `WhatsApp ${fromPhone}`;
+      const { supaUrl, supaKey } = getSupabaseEnv();
+      const targetCompany = s?.company_id || companyId;
 
-      const { supaUrl, supaKey, orgId } = getSupabaseEnv();
-      if (supaUrl && supaKey) {
-        const headers = {
-          apikey: supaKey,
-          Authorization: `Bearer ${supaKey}`,
-          "Content-Type": "application/json",
-          Prefer: "return=representation"
-        };
-
+      if (supaUrl && supaKey && targetCompany) {
+        const headers = { apikey: supaKey, Authorization: `Bearer ${supaKey}`, "Content-Type": "application/json", Prefer: "return=representation" };
         const last10 = fromPhone.slice(-10);
-        const leadSearch = await fetch(`${supaUrl}/rest/v1/leads?phone=ilike.*${encodeURIComponent(last10)}*&limit=1`, { headers });
-        const found = await leadSearch.json();
+        const search = await fetch(`${supaUrl}/rest/v1/nexora_leads?company_id=eq.${targetCompany}&phone=ilike.*${encodeURIComponent(last10)}*&limit=1`, { headers });
+        const found = await search.json();
         let lead = Array.isArray(found) && found[0] ? found[0] : null;
 
         if (!lead) {
-          const stRes = await fetch(`${supaUrl}/rest/v1/pipeline_stages?order=position.asc&limit=1`, { headers });
+          const stRes = await fetch(`${supaUrl}/rest/v1/nexora_stages?company_id=eq.${targetCompany}&order=position.asc&limit=1`, { headers });
           const stages = await stRes.json();
-          const firstStage = Array.isArray(stages) && stages[0] ? stages[0] : null;
-
-          const createRes = await fetch(`${supaUrl}/rest/v1/leads`, {
-            method: "POST",
-            headers,
+          const st = Array.isArray(stages) && stages[0] ? stages[0] : null;
+          const createRes = await fetch(`${supaUrl}/rest/v1/nexora_leads`, {
+            method: "POST", headers,
             body: JSON.stringify({
-              org_id: orgId,
-              pipeline_id: firstStage ? firstStage.pipeline_id : null,
-              stage_id: firstStage ? firstStage.id : null,
-              name: contactName,
-              phone: `+${fromPhone}`,
-              source: "WhatsApp",
-              priority: "Medium",
-              ai_mode: "hybrid"
+              company_id: targetCompany, pipeline_id: st?.pipeline_id || null, stage_id: st?.id || null,
+              name: contactName, phone: `+${fromPhone}`, source: "WhatsApp", assigned_type: "ai", assigned_name: "AI Agent", ai_mode: "hybrid"
             })
           });
           const created = await createRes.json();
           lead = Array.isArray(created) ? created[0] : created;
         }
 
-        if (lead && lead.id) {
-          await fetch(`${supaUrl}/rest/v1/messages`, {
-            method: "POST",
-            headers,
-            body: JSON.stringify({
-              org_id: orgId,
-              lead_id: lead.id,
-              channel: "whatsapp",
-              direction: "inbound",
-              recipient: `+${fromPhone}`,
-              body: textBody,
-              status: "received",
-              is_ai: false
-            })
+        if (lead?.id) {
+          await fetch(`${supaUrl}/rest/v1/nexora_messages`, {
+            method: "POST", headers,
+            body: JSON.stringify({ company_id: targetCompany, lead_id: lead.id, channel: "whatsapp", direction: "inbound", recipient: `+${fromPhone}`, body: textBody, status: "received" })
           });
         }
 
-        const n8nUrl = String(dbSettings?.n8n_webhook_url || "").trim();
-        if (n8nUrl) {
-          fetch(n8nUrl, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ event: "whatsapp_inbound", lead, fromPhone, textBody })
+        if (s?.n8n_webhook_url) {
+          fetch(s.n8n_webhook_url, {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ event: "whatsapp_inbound", company_id: targetCompany, lead, fromPhone, textBody })
           }).catch(() => {});
         }
       }
-
       return res.status(200).json({ ok: true });
     } catch (err) {
       return res.status(200).json({ ok: false, error: err.message });
     }
   }
-
   return res.status(405).end();
 };
