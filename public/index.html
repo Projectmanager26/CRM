@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>NexusCRM V5.1 · Visual AI Workflow &amp; Multi-Pipeline CRM</title>
+<title>NexusCRM V5.2 · Visual AI Workflow &amp; Multi-Pipeline CRM</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,500;14..32,600;14..32,700;14..32,800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
 <link rel="stylesheet" href="css/styles.css">
@@ -246,11 +246,23 @@
           <div class="card">
             <div class="card-h"><h3>WhatsApp, Gmail, AI &amp; n8n Credentials (DB)</h3></div>
             <form id="connectForm" class="fgrid">
-              <div class="ff"><label>WhatsApp Phone ID</label><input class="inp" id="cWpPhone"></div>
-              <div class="ff"><label>Graph API Version</label><input class="inp" id="cWpVer" placeholder="v26.0"></div>
-              <div class="ff"><label>Webhook Verify Token</label><input class="inp" id="cWpVerify"></div>
-              <div class="ff"><label>WhatsApp Access Token</label><input class="inp" type="password" id="cWpToken"></div>
-              <div class="ff full"><div style="font-size:11px;color:var(--muted)">Meta Callback URL: <code id="cWpCallback"></code></div></div>
+              <div class="ff full">
+                <label>WhatsApp Connection Mode</label>
+                <select class="sel" id="cWpProvider">
+                  <option value="meta_cloud">Official Meta WhatsApp Business Cloud API</option>
+                  <option value="evolution_api">Personal WhatsApp (Evolution API / Docker QR Bridge)</option>
+                </select>
+              </div>
+              <div class="ff wp-meta-f"><label>WhatsApp Phone ID</label><input class="inp" id="cWpPhone"></div>
+              <div class="ff wp-meta-f"><label>Graph API Version</label><input class="inp" id="cWpVer" placeholder="v26.0"></div>
+              <div class="ff wp-meta-f"><label>Webhook Verify Token</label><input class="inp" id="cWpVerify"></div>
+              <div class="ff wp-meta-f"><label>WhatsApp Access Token</label><input class="inp" type="password" id="cWpToken"></div>
+
+              <div class="ff full wp-evo-f" style="display:none"><label>Evolution API Public URL (Tunnel / VPS)</label><input class="inp" id="cEvoUrl" placeholder="https://your-tunnel.trycloudflare.com"></div>
+              <div class="ff wp-evo-f" style="display:none"><label>Instance Name</label><input class="inp" id="cEvoInst" placeholder="nexus"></div>
+              <div class="ff wp-evo-f" style="display:none"><label>Evolution Global API Key</label><input class="inp" type="password" id="cEvoKey" placeholder="nexus_evo_secret_123"></div>
+
+              <div class="ff full"><div style="font-size:11px;color:var(--muted)">Incoming Webhook URL (for Meta or Evolution API): <code id="cWpCallback"></code></div></div>
               <div class="ff"><label>Mail Mode</label><select class="sel" id="cMailProv"><option value="gmail_smtp">Gmail SMTP</option><option value="webhook">Webhook / Apps Script</option></select></div>
               <div class="ff"><label>Sender Name</label><input class="inp" id="cMailFrom"></div>
               <div class="ff"><label>Gmail Address</label><input class="inp" type="email" id="cGmailUser"></div>

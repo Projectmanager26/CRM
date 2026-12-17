@@ -1,18 +1,48 @@
 const { getSupabaseEnv, sbHeaders, fetchCompanySettings } = require("./_db");
+
 module.exports = async function handler(req, res) {
   const companyId = req.query.company_id || null;
   const s = await fetchCompanySettings(companyId);
   const verifyToken = String(s?.wp_verify_token || "nexora_verify_123").trim();
+
+  // Meta Webhook Verification (GET)
   if (req.method === "GET") {
-    if (req.query["hub.mode"] === "subscribe" && req.query["hub.verify_token"] === verifyToken) return res.status(200).send(req.query["hub.challenge"]);
+    if (req.query["hub.mode"] === "subscribe" && req.query["hub.verify_token"] === verifyToken) {
+      return res.status(200).send(req.query["hub.challenge"]);
+    }
     return res.status(403).send("Verification failed");
   }
+
+  // Incoming Message (POST) — Supports Meta Cloud API + Evolution API
   if (req.method === "POST") {
     try {
-      const change = req.body?.entry?.[0]?.changes?.[0]?.value, msg = change?.messages?.[0];
-      if (!msg) return res.status(200).json({ ok: true, ignored: true });
-      const fromPhone = msg.from, textBody = msg.text?.body || `[${msg.type}]`, contactName = change?.contacts?.[0]?.profile?.name || `WhatsApp ${fromPhone}`;
-      const { supaUrl, supaKey } = getSupabaseEnv(), cid = s?.company_id || companyId;
+      let fromPhone = "";
+      let textBody = "";
+      let contactName = "";
+
+      // Check Evolution API payload (messages.upsert)
+      if (req.body?.event && req.body?.data?.key) {
+        if (req.body.data.key.fromMe) return res.status(200).json({ ok: true, ignored: "fromMe" });
+        const jid = String(req.body.data.key.remoteJid || "");
+        if (jid.includes("@g.us")) return res.status(200).json({ ok: true, ignored: "group" });
+        fromPhone = jid.replace(/@.*/, "").replace(/[^0-9]/g, "");
+        const m = req.body.data.message || {};
+        textBody = m.conversation || m.extendedTextMessage?.text || m.imageMessage?.caption || "[Media message]";
+        contactName = req.body.data.pushName || `WhatsApp ${fromPhone}`;
+      } else {
+        // Meta Cloud API payload
+        const change = req.body?.entry?.[0]?.changes?.[0]?.value;
+        const msg = change?.messages?.[0];
+        if (!msg) return res.status(200).json({ ok: true, ignored: true });
+        fromPhone = msg.from;
+        textBody = msg.text?.body || `[${msg.type}]`;
+        contactName = change?.contacts?.[0]?.profile?.name || `WhatsApp ${fromPhone}`;
+      }
+
+      if (!fromPhone) return res.status(200).json({ ok: true, ignored: "no_phone" });
+
+      const { supaUrl, supaKey } = getSupabaseEnv();
+      const cid = s?.company_id || companyId;
       if (supaUrl && supaKey && cid) {
         let lead = (await (await fetch(`${supaUrl}/rest/v1/nexora_leads?company_id=eq.${cid}&phone=ilike.*${encodeURIComponent(fromPhone.slice(-10))}*&limit=1`, { headers: sbHeaders() })).json())?.[0] || null;
         if (!lead) {
@@ -28,7 +58,9 @@ module.exports = async function handler(req, res) {
         }
       }
       return res.status(200).json({ ok: true });
-    } catch (err) { return res.status(200).json({ ok: false, error: err.message }); }
+    } catch (err) {
+      return res.status(200).json({ ok: false, error: err.message });
+    }
   }
   return res.status(405).end();
 };

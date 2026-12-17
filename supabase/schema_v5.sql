@@ -57,4 +57,11 @@ BEGIN
   END IF;
 END $$;
 
+
+-- V5.2: Dynamic Personal WhatsApp (Evolution API / QR Bridge) Columns
+ALTER TABLE public.nexora_settings ADD COLUMN IF NOT EXISTS wp_provider TEXT DEFAULT 'meta_cloud';
+ALTER TABLE public.nexora_settings ADD COLUMN IF NOT EXISTS evo_api_url TEXT DEFAULT '';
+ALTER TABLE public.nexora_settings ADD COLUMN IF NOT EXISTS evo_api_key TEXT DEFAULT '';
+ALTER TABLE public.nexora_settings ADD COLUMN IF NOT EXISTS evo_instance_name TEXT DEFAULT 'nexus';
+
 NOTIFY pgrst, 'reload schema';

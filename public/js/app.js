@@ -442,6 +442,17 @@
     renderChips($("#setVarChips"), $("#setVarTest"));
     $("#setVarPreview").textContent = resolveVars($("#setVarTest").value);
 
+    const wpProv = s.wp_provider || "meta_cloud";
+    $("#cWpProvider").value = wpProv;
+    $("#cEvoUrl").value = s.evo_api_url || "";
+    $("#cEvoInst").value = s.evo_instance_name || "nexus";
+    $("#cEvoKey").value = s.evo_api_key || "";
+    const toggleWpMode = (m) => {
+      $$(".wp-meta-f").forEach((el) => { el.style.display = m === "meta_cloud" ? "flex" : "none"; });
+      $$(".wp-evo-f").forEach((el) => { el.style.display = m === "evolution_api" ? "flex" : "none"; });
+    };
+    toggleWpMode(wpProv);
+    $("#cWpProvider").onchange = (e) => toggleWpMode(e.target.value);
     $("#cWpPhone").value = s.wp_phone_id || ""; $("#cWpVer").value = s.wp_api_version || "v26.0";
     $("#cWpVerify").value = s.wp_verify_token || "nexora_verify_123"; $("#cWpToken").value = s.wp_access_token || "";
     $("#cWpCallback").textContent = `${window.location.origin}/api/whatsapp-webhook?company_id=${S.companyId || ""}`;
@@ -657,7 +668,7 @@
       e.preventDefault();
       try {
         S.settings = await window.NexoraDB.saveSettings(S.companyId, {
-          wp_phone_id: $("#cWpPhone").value.trim(), wp_api_version: $("#cWpVer").value.trim() || "v26.0", wp_verify_token: $("#cWpVerify").value.trim(), wp_access_token: $("#cWpToken").value.trim(),
+          wp_provider: $("#cWpProvider").value, evo_api_url: $("#cEvoUrl").value.trim(), evo_instance_name: $("#cEvoInst").value.trim() || "nexus", evo_api_key: $("#cEvoKey").value.trim(), wp_phone_id: $("#cWpPhone").value.trim(), wp_api_version: $("#cWpVer").value.trim() || "v26.0", wp_verify_token: $("#cWpVerify").value.trim(), wp_access_token: $("#cWpToken").value.trim(),
           mail_provider: $("#cMailProv").value, mail_from_name: $("#cMailFrom").value.trim(), gmail_user: $("#cGmailUser").value.trim(), gmail_app_password: $("#cGmailPass").value.trim(), mail_webhook_url: $("#cMailHook").value.trim(),
           ai_provider: $("#cAiProv").value, ai_model: $("#cAiModel").value.trim() || "gemini-4-hydrogen", ai_api_key: $("#cAiKey").value.trim(), ai_knowledge_base: $("#cAiKb").value.trim(), n8n_webhook_url: $("#cN8nUrl").value.trim()
         });

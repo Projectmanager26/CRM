@@ -30,7 +30,7 @@ window.NexoraDB = (function () {
 
   function defaultSettingsObj(cid, name = "NexusCRM Workspace") {
     return {
-      company_id: cid, wp_phone_id: "", wp_access_token: "", wp_verify_token: "nexora_verify_123", wp_api_version: "v26.0",
+      company_id: cid, wp_provider: "meta_cloud", evo_api_url: "", evo_api_key: "", evo_instance_name: "nexus", wp_phone_id: "", wp_access_token: "", wp_verify_token: "nexora_verify_123", wp_api_version: "v26.0",
       mail_provider: "gmail_smtp", gmail_user: "", gmail_app_password: "", mail_from_name: name + " Team", mail_webhook_url: "",
       ai_provider: "gemini", ai_api_key: "", ai_model: "gemini-4-hydrogen", ai_business_name: name,
       ai_knowledge_base: "We offer multi-product solutions with fast onboarding and dedicated support.",
