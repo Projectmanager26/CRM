@@ -1,16 +1,14 @@
-# NexusCRM V4.0 — Your Custom Frontend + Complete Dynamic Backend
+# NexusCRM V5.0 — Simplified UX + Light Mode + n8n-Style Dynamic Workflows
 
-Built directly on your **NexusCRM** rounded dark-glass UI with every feature wired and working end-to-end:
-- **Multi-Tenant Role Login** (Super Admin, Company Admin, Employee)
-- **Dashboard** with Live KPIs + **Dynamic WhatsApp & Mail Variables Studio** (`{{key}}` chips + live preview)
-- **Multiple Pipelines** for Multiple Products + Dynamic Stage Creation + Drag-and-Drop Kanban
-- **Separate Dynamic Lead DB** that auto-generates table columns & placeholders from your Form Builder fields
-- **Multiple Dynamic Form Builders** (`form.html?form_id=<UUID>`) per product
-- **Unified Inbox** (WhatsApp Cloud API + Gmail SMTP/Webhook + ✨ AI Draft + automatic `wa.me`/`mailto:` fallback if API keys aren't set yet)
-- **Team & Dynamic AI Assignment Engine** (AI Agent, Round Robin, Least Loaded, Specific Employee)
-- **Support & CSAT Feedback** (`feedback.html`)
-- **100% DB-Driven Integrations** (Only `SUPABASE_URL` & `SUPABASE_ANON_KEY` in Vercel Env Vars)
+## What's New in V5.0
+- **Zero Security / No Login Wall:** Opens straight into the workspace with full open DB access (no password friction).
+- **Light & Dark Mode Toggle:** 1-click Sun/Moon toggle in the topbar (persisted automatically).
+- **Simplified Daily Navigation + Settings Hub:** Daily sidebar has only 6 clean pages (`Dashboard`, `Pipelines`, `Lead DB`, `Inbox`, `Workflows`, `Support`) plus a **Settings** button holding all technical setup (Dynamic Variables, WP/Gmail/AI Keys, Products & Forms, Team & Assignment Rules, Workspaces).
+- **Dynamic n8n-Style Visual Workflow Builder:**
+  - Triggers: `New Lead`, `Stage Changed`, `Incoming Message`, `Ticket Created`.
+  - Editable Action & Delay Nodes: **Custom Delays (`Minutes`, `Hours`, `Days`, `Weeks`)**, **WhatsApp**, **Gmail**, **AI Reply**, **Auto-Assign**, **Move Stage**, **Webhook**.
+  - **Automatic Delay Execution:** Scheduled runs are saved in `nexora_workflow_runs` and automatically executed by `/api/run-workflows` via **Vercel Cron** (plus a manual **Process Due Delays Now** button).
 
 ## Deploy in 2 Steps
-1. Run `supabase/schema.sql` in **Supabase SQL Editor** (safe on top of existing tables; ensures all 14 tables & GRANTs exist).
-2. Push this folder to GitHub — Vercel auto-deploys using your existing `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
+1. Run `supabase/schema_v5.sql` in **Supabase SQL Editor** (adds `nexora_workflows` & `nexora_workflow_runs` and grants full open access).
+2. Push this folder to GitHub — Vercel deploys automatically using your existing `SUPABASE_URL` and `SUPABASE_ANON_KEY`.

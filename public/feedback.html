@@ -1,62 +1,44 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NexusCRM · Feedback</title>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,600;14..32,700&display=swap" rel="stylesheet">
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <style>
-    *{margin:0;padding:0;box-sizing:border-box}
-    body{font-family:'Inter',sans-serif;background:#070b14;color:#e2e8f0;min-height:100vh;display:grid;place-items:center;padding:18px}
-    .card{width:100%;max-width:440px;background:#0d1320;border:1px solid rgba(255,255,255,.07);border-radius:24px;padding:28px}
-    h1{font-size:20px;font-weight:700;margin-bottom:6px}
-    p{font-size:13px;color:#64748b;margin-bottom:16px}
-    .stars{display:flex;gap:8px;margin:8px 0 14px}
-    .star{font-size:28px;background:none;border:none;color:#334155;cursor:pointer}
-    .star.on{color:#f59e0b}
-    label{display:block;font-size:12px;color:#94a3b8;font-weight:600;margin:10px 0 5px}
-    input,textarea{width:100%;padding:10px 13px;border-radius:11px;border:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.03);color:#e2e8f0;font-family:inherit;font-size:13px}
-    button.sub{width:100%;margin-top:16px;padding:11px;border:none;border-radius:11px;background:linear-gradient(135deg,#6366f1,#a855f7);color:#fff;font-weight:700;cursor:pointer}
-    .status{margin-top:12px;padding:10px;border-radius:10px;font-size:13px;display:none}
-    .status.ok{display:block;background:#34d39922;color:#34d399}
-    .status.err{display:block;background:#ef444422;color:#f87171}
-  </style>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>NexusCRM · Feedback</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:'Inter',sans-serif;background:#070b14;color:#e2e8f0;min-height:100vh;display:grid;place-items:center;padding:18px}
+.card{width:100%;max-width:430px;background:#0d1320;border:1px solid rgba(255,255,255,.08);border-radius:22px;padding:28px}
+h1{font-size:20px;font-weight:700;margin-bottom:6px}p{font-size:13px;color:#64748b;margin-bottom:16px}
+.stars{display:flex;gap:8px;margin:8px 0 14px}.star{font-size:28px;background:none;border:none;color:#334155;cursor:pointer}.star.on{color:#f59e0b}
+label{display:block;font-size:12px;color:#94a3b8;font-weight:600;margin:10px 0 5px}
+input,textarea{width:100%;padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.09);background:#0a0f1a;color:#e2e8f0;font-family:inherit;font-size:13px}
+button.sub{width:100%;margin-top:16px;padding:11px;border:none;border-radius:11px;background:linear-gradient(135deg,#6366f1,#a855f7);color:#fff;font-weight:700;cursor:pointer}
+.st{margin-top:12px;padding:10px;border-radius:10px;font-size:13px;display:none}.st.ok{display:block;background:#10b98122;color:#34d399}.st.err{display:block;background:#ef444422;color:#f87171}
+</style>
 </head>
 <body>
-  <div class="card">
-    <h1>Rate Your Experience</h1>
-    <p>Help us serve you even better.</p>
-    <form id="fbForm">
-      <label>Your Name *</label><input id="fbName" required placeholder="Your name">
-      <label>Rating</label>
-      <div class="stars"><button type="button" class="star on" data-v="1">★</button><button type="button" class="star on" data-v="2">★</button><button type="button" class="star on" data-v="3">★</button><button type="button" class="star on" data-v="4">★</button><button type="button" class="star on" data-v="5">★</button></div>
-      <label>Comments</label><textarea id="fbComment" rows="3" placeholder="Share your feedback…"></textarea>
-      <button type="submit" class="sub">Submit Feedback</button>
-      <div class="status" id="fbStatus"></div>
-    </form>
-  </div>
-  <script src="js/config.js"></script>
-  <script src="js/db.js"></script>
-  <script>
-    (async function(){
-      window.NexoraDB.init();
-      const p = new URLSearchParams(window.location.search);
-      if(p.get("name")) document.getElementById("fbName").value = p.get("name");
-      let rating = 5;
-      const stars = [...document.querySelectorAll(".star")];
-      stars.forEach(s => s.onclick = () => { rating = +s.dataset.v; stars.forEach(x => x.classList.toggle("on", +x.dataset.v <= rating)); });
-      document.getElementById("fbForm").onsubmit = async (e) => {
-        e.preventDefault();
-        const st = document.getElementById("fbStatus");
-        try {
-          let cid = p.get("company_id");
-          if(!cid){ const comps = await window.NexoraDB.fetchCompanies(); cid = comps[0]?.id; }
-          await window.NexoraDB.createFeedback(cid, { ticket_id: p.get("ticket_id")||null, lead_id: p.get("lead_id")||null, customer_name: document.getElementById("fbName").value, rating, comment: document.getElementById("fbComment").value });
-          st.textContent = "Thank you for your feedback!"; st.className = "status ok"; e.target.reset();
-        } catch(err){ st.textContent = err.message; st.className = "status err"; }
-      };
-    })();
-  </script>
+<div class="card">
+  <h1>Rate Your Experience</h1><p>Share quick feedback.</p>
+  <form id="ff">
+    <label>Name *</label><input id="fn" required>
+    <label>Rating</label><div class="stars"><button type="button" class="star on" data-v="1">★</button><button type="button" class="star on" data-v="2">★</button><button type="button" class="star on" data-v="3">★</button><button type="button" class="star on" data-v="4">★</button><button type="button" class="star on" data-v="5">★</button></div>
+    <label>Comments</label><textarea id="fc" rows="3"></textarea>
+    <button type="submit" class="sub">Submit Feedback</button><div class="st" id="sm"></div>
+  </form>
+</div>
+<script src="js/config.js"></script><script src="js/db.js"></script>
+<script>
+(async function(){
+  window.NexoraDB.init();
+  const p=new URLSearchParams(location.search);if(p.get("name"))document.getElementById("fn").value=p.get("name");
+  let r=5;const ss=[...document.querySelectorAll(".star")];ss.forEach(s=>s.onclick=()=>{r=+s.dataset.v;ss.forEach(x=>x.classList.toggle("on",+x.dataset.v<=r));});
+  document.getElementById("ff").onsubmit=async e=>{
+    e.preventDefault();const sm=document.getElementById("sm");
+    try{let cid=p.get("company_id");if(!cid){cid=(await window.NexoraDB.fetchCompanies())[0]?.id;}await window.NexoraDB.createFeedback(cid,{ticket_id:p.get("ticket_id"),lead_id:p.get("lead_id"),customer_name:document.getElementById("fn").value,rating:r,comment:document.getElementById("fc").value});sm.textContent="Thank you!";sm.className="st ok";e.target.reset();}
+    catch(err){sm.textContent=err.message;sm.className="st err";}
+  };
+})();
+</script>
 </body>
 </html>

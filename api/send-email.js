@@ -6,18 +6,15 @@ module.exports = async function handler(req, res) {
     const { companyId, to, subject, body } = req.body || {};
     if (!to || !body) return res.status(400).json({ ok: false, error: "Recipient email and body required." });
     const s = await fetchCompanySettings(companyId);
-    const provider = String(s?.mail_provider || "gmail_smtp").trim();
-    const fromName = String(s?.mail_from_name || "NexusCRM Team").trim();
-    const webhookUrl = String(s?.mail_webhook_url || "").trim();
-    if (provider === "webhook" && webhookUrl) {
-      const r = await fetch(webhookUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to, subject: subject || "NexusCRM", body, fromName }) });
-      if (!r.ok) return res.status(502).json({ ok: false, error: `Webhook HTTP ${r.status}` });
-      return res.status(200).json({ ok: true, provider: "webhook" });
+    const provider = String(s?.mail_provider || "gmail_smtp").trim(), fromName = String(s?.mail_from_name || "NexusCRM").trim();
+    if (provider === "webhook" && s?.mail_webhook_url) {
+      const r = await fetch(s.mail_webhook_url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to, subject: subject || "NexusCRM", body, fromName }) });
+      return res.status(r.ok ? 200 : 502).json({ ok: r.ok });
     }
     const user = String(s?.gmail_user || "").trim(), pass = String(s?.gmail_app_password || "").trim();
-    if (!user || !pass) return res.status(400).json({ ok: false, error: "Gmail credentials not set in Connect tab (DB)." });
+    if (!user || !pass) return res.status(400).json({ ok: false, error: "Gmail credentials not set in Settings -> Integrations." });
     const transporter = nodemailer.createTransport({ service: "gmail", auth: { user, pass } });
-    const info = await transporter.sendMail({ from: fromName ? `"${fromName}" <${user}>` : user, to, subject: subject || "Follow-up from NexusCRM", text: body });
-    return res.status(200).json({ ok: true, provider: "gmail_smtp", messageId: info.messageId });
+    const info = await transporter.sendMail({ from: fromName ? `"${fromName}" <${user}>` : user, to, subject: subject || "NexusCRM Update", text: body });
+    return res.status(200).json({ ok: true, messageId: info.messageId });
   } catch (err) { return res.status(500).json({ ok: false, error: err.message }); }
 };

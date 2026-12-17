@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>NexusCRM · Multi-Tenant AI &amp; Dynamic Pipeline Platform</title>
+<title>NexusCRM V5 · Visual AI Workflow &amp; Multi-Pipeline CRM</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,500;14..32,600;14..32,700;14..32,800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
 <link rel="stylesheet" href="css/styles.css">
@@ -11,65 +11,29 @@
 </head>
 <body>
 
-<div class="auth-wrap" id="authWrap">
-  <div class="auth-card">
-    <div class="brand" style="padding:0;margin-bottom:18px">
-      <div class="brand-mark">N</div>
-      <div>
-        <div class="brand-name">Nexus<span>CRM</span></div>
-        <div style="font-size:12px;color:#64748b">Multi-Tenant AI &amp; Dynamic Pipeline CRM</div>
-      </div>
-    </div>
-    <form id="loginForm">
-      <label>Work Email</label>
-      <input type="email" id="loginEmail" required placeholder="admin@nexora.io">
-      <label>Password</label>
-      <input type="password" id="loginPass" required placeholder="••••••••">
-      <button type="submit" class="btn btn-p" style="width:100%;justify-content:center;margin-top:18px;padding:11px">
-        <i class="fas fa-right-to-bracket"></i> Sign In
-      </button>
-    </form>
-    <div style="margin-top:18px;padding-top:14px;border-top:1px solid rgba(255,255,255,.06)">
-      <div style="font-size:11px;color:#64748b;text-align:center;font-weight:600">1-CLICK QUICK ROLE FILL</div>
-      <div class="role-quick">
-        <button type="button" class="role-btn" data-ql="super@nexora.io|admin123">Super Admin</button>
-        <button type="button" class="role-btn" data-ql="admin@nexora.io|admin123">Company Admin</button>
-        <button type="button" class="role-btn" data-ql="aarav@nexora.io|emp123">Employee</button>
-      </div>
-    </div>
-  </div>
-</div>
-
-<div class="shell" id="appShell">
+<div class="shell">
+  <!-- SIMPLE, CLEAN SIDEBAR (Technical things moved into Settings) -->
   <aside class="side">
     <div class="brand">
       <div class="brand-mark">N</div>
       <div class="brand-name">Nexus<span>CRM</span></div>
     </div>
-    <nav class="nav" id="nav">
+
+    <nav class="nav">
       <div class="nav-item on" data-page="dashboard"><i class="fas fa-th-large"></i> Dashboard</div>
       <div class="nav-item" data-page="pipeline"><i class="fas fa-columns"></i> Pipelines</div>
       <div class="nav-item" data-page="leaddb"><i class="fas fa-database"></i> Lead DB</div>
-      <div class="nav-item" data-page="products"><i class="fas fa-box-open"></i> Products &amp; Forms</div>
       <div class="nav-item" data-page="inbox"><i class="fas fa-inbox"></i> Inbox</div>
-      <div class="nav-item" id="navTeam" data-page="team"><i class="fas fa-users-cog"></i> Team &amp; AI Rules</div>
-      <div class="nav-item" data-page="support"><i class="fas fa-headset"></i> Support &amp; CSAT</div>
-      <div class="nav-item" id="navConnect" data-page="connect"><i class="fas fa-plug"></i> Connect &amp; Flows</div>
+      <div class="nav-item" data-page="workflows"><i class="fas fa-project-diagram"></i> Workflows</div>
+      <div class="nav-item" data-page="support"><i class="fas fa-headset"></i> Support</div>
     </nav>
+
     <div class="side-foot">
-      <div class="me">
-        <div class="me-av" id="meAv">PP</div>
-        <div style="min-width:0">
-          <div class="me-name" id="meName">User</div>
-          <div class="me-role" id="meRole">Role</div>
-        </div>
-      </div>
-      <button class="btn btn-g btn-sm" id="btnLogout" style="width:100%;justify-content:center">
-        <i class="fas fa-sign-out-alt"></i> Logout
-      </button>
+      <div class="nav-item" data-page="settings"><i class="fas fa-cog"></i> Settings</div>
     </div>
   </aside>
 
+  <!-- MAIN WORKSPACE -->
   <div class="main">
     <div class="topbar">
       <h1 id="pageTitle">Dashboard</h1>
@@ -77,64 +41,36 @@
       <span class="mode-pill demo" id="dbModeBadge">Checking…</span>
       <div class="top-actions">
         <div class="search"><i class="fas fa-search"></i><input placeholder="Search leads…" id="globalSearch"></div>
+        <button class="btn btn-g btn-sm" id="btnTheme" title="Toggle Light / Dark Mode"><i class="fas fa-sun"></i></button>
         <button class="btn btn-g btn-sm" id="btnSync" title="Sync Database"><i class="fas fa-rotate"></i></button>
-        <button class="btn btn-wa" id="btnTopWA"><i class="fab fa-whatsapp"></i> WhatsApp</button>
-        <button class="btn btn-em" id="btnTopEM"><i class="fas fa-envelope"></i> Email</button>
-        <button class="btn btn-p" id="btnAddLead"><i class="fas fa-plus"></i> Add Lead</button>
+        <button class="btn btn-wa btn-sm" id="btnTopWA"><i class="fab fa-whatsapp"></i> WhatsApp</button>
+        <button class="btn btn-em btn-sm" id="btnTopEM"><i class="fas fa-envelope"></i> Email</button>
+        <button class="btn btn-p btn-sm" id="btnAddLead"><i class="fas fa-plus"></i> Add Lead</button>
       </div>
     </div>
 
+    <!-- ===== 1. DASHBOARD (Clean & Focused) ===== -->
     <div class="page" id="pg-dashboard">
       <div class="kpi-row" id="kpis"></div>
-
-      <div class="card" style="margin-bottom:18px;border-left:3px solid #6366f1">
-        <div class="card-h">
-          <div>
-            <h3><i class="fas fa-sliders" style="color:#a855f7;margin-right:6px"></i>Dynamic WhatsApp &amp; Mail Variables (DB-Driven)</h3>
-            <div style="font-size:12px;color:#64748b;margin-top:2px">Add custom variables once here &amp; attach them dynamically to any WhatsApp or Email using <code>{{key}}</code>.</div>
-          </div>
-          <div style="display:flex;gap:8px;align-items:center">
-            <span class="tbl-badge b-act" id="dashWpStat">WP: DB</span>
-            <span class="tbl-badge b-new" id="dashMailStat">Mail: DB</span>
-            <button class="btn btn-g btn-sm" data-goto="connect">API Keys →</button>
-          </div>
-        </div>
-        <div class="grid-2">
-          <div>
-            <div id="dashVarsList"></div>
-            <div style="display:flex;gap:8px;margin-top:8px">
-              <button class="btn btn-g btn-sm" id="btnAddVar"><i class="fas fa-plus"></i> Add Variable</button>
-              <button class="btn btn-p btn-sm" id="btnSaveVars"><i class="fas fa-save"></i> Save to DB</button>
-            </div>
-          </div>
-          <div>
-            <div style="font-size:11.5px;color:#94a3b8;font-weight:600">Click variable chip to attach &amp; preview live:</div>
-            <div class="var-chips" id="dashVarChips"></div>
-            <textarea class="txt" id="dashVarTest" rows="2">Hi {{customer_name}}, thanks for inquiring about {{product_name}} at {{company_name}}! Book here: {{booking_link}}</textarea>
-            <div style="font-size:10.5px;color:#64748b;font-weight:700;margin:8px 0 4px">LIVE PREVIEW</div>
-            <div class="preview-box" id="dashVarPreview"></div>
-          </div>
-        </div>
-      </div>
-
       <div class="dash-grid">
         <div class="card">
           <div class="card-h"><h3>Pipeline by Stage</h3><a data-goto="pipeline">Open pipeline →</a></div>
           <div class="stage-bars" id="stageBars"></div>
         </div>
         <div class="card">
-          <div class="card-h"><h3>Recent Activity</h3><a data-goto="leaddb">Open Lead DB →</a></div>
+          <div class="card-h"><h3>Recent Activity &amp; Automation Logs</h3><a data-goto="workflows">Open workflows →</a></div>
           <div class="act-list" id="actList"></div>
         </div>
       </div>
     </div>
 
+    <!-- ===== 2. MULTIPLE PIPELINES KANBAN ===== -->
     <div class="page hide" id="pg-pipeline">
       <div class="pg-head">
-        <div><h2>Multi-Product Sales Pipelines</h2><p>Switch between product pipelines, add stages dynamically, and drag cards across stages.</p></div>
+        <div><h2>Sales Pipelines</h2><p>Drag cards between stages — any active "Stage Change" workflow fires automatically.</p></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-          <select class="sel" id="pipeSelect" style="width:auto;min-width:230px"></select>
-          <button class="btn btn-g btn-sm" id="btnNewStage"><i class="fas fa-plus"></i> Add Stage</button>
+          <select class="sel" id="pipeSelect" style="width:auto;min-width:220px"></select>
+          <button class="btn btn-g btn-sm" id="btnNewStage"><i class="fas fa-plus"></i> Stage</button>
           <button class="btn btn-p btn-sm" id="btnNewPipe"><i class="fas fa-columns"></i> New Pipeline</button>
         </div>
       </div>
@@ -142,20 +78,19 @@
       <div class="kanban" id="kanban"></div>
     </div>
 
+    <!-- ===== 3. DYNAMIC LEAD DB ===== -->
     <div class="page hide" id="pg-leaddb">
       <div class="pg-head">
-        <div><h2>Dynamic Lead Database</h2><p id="leadDbCount">All leads + auto-generated columns from your Form Builder fields.</p></div>
+        <div><h2>Lead Database</h2><p id="leadDbCount">Auto-generated columns from your Form Builder fields.</p></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button class="btn btn-p btn-sm" id="btnAutoAssignAll"><i class="fas fa-bolt"></i> Auto-Assign Unassigned</button>
-          <button class="btn btn-wa btn-sm" id="btnBulkWA"><i class="fab fa-whatsapp"></i> Message Selected</button>
+          <button class="btn btn-p btn-sm" id="btnAutoAssignAll"><i class="fas fa-bolt"></i> Auto-Assign</button>
           <button class="btn btn-g btn-sm" id="btnExportCsv"><i class="fas fa-download"></i> Export CSV</button>
         </div>
       </div>
-      <div class="tbl-tools">
-        <select class="sel" id="dbFilterProd"><option value="">All Products</option></select>
-        <select class="sel" id="dbFilterForm"><option value="">All Forms (Auto Columns)</option></select>
-        <select class="sel" id="dbFilterAssign"><option value="">All Assignees</option></select>
-        <button class="btn btn-g btn-sm" id="btnDbReset"><i class="fas fa-rotate-left"></i> Reset</button>
+      <div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap">
+        <select class="sel" id="dbFilterProd" style="width:auto;min-width:150px"><option value="">All Products</option></select>
+        <select class="sel" id="dbFilterForm" style="width:auto;min-width:170px"><option value="">All Forms (Auto Columns)</option></select>
+        <select class="sel" id="dbFilterAssign" style="width:auto;min-width:150px"><option value="">All Assignees</option></select>
       </div>
       <div class="card" style="padding:0;overflow-x:auto">
         <table class="tbl">
@@ -165,46 +100,10 @@
       </div>
     </div>
 
-    <div class="page hide" id="pg-products">
-      <div class="pg-head">
-        <div><h2>Products &amp; Dynamic Form Builders</h2><p>Create multiple products and build custom lead capture forms with dynamic placeholders for each product.</p></div>
-        <button class="btn btn-p btn-sm" id="btnNewProductModal"><i class="fas fa-plus"></i> Add Product</button>
-      </div>
-      <div class="grid-3" id="productsGrid" style="margin-bottom:20px"></div>
-
-      <div class="grid-2">
-        <div class="card">
-          <div class="card-h">
-            <h3 id="fbTitle">Dynamic Form Builder</h3>
-            <button class="btn btn-g btn-sm" id="btnResetFormBuilder">+ New Form</button>
-          </div>
-          <form id="formBuilderForm" style="display:flex;flex-direction:column;gap:10px">
-            <input type="hidden" id="fbId">
-            <div class="fgrid">
-              <div class="ff full"><label>Form Name *</label><input class="inp" id="fbName" required placeholder="e.g. 3BHK Brochure Inquiry"></div>
-              <div class="ff"><label>Product</label><select class="sel" id="fbProd"></select></div>
-              <div class="ff"><label>Target Pipeline</label><select class="sel" id="fbPipe"></select></div>
-              <div class="ff full"><label>Form Subtitle</label><input class="inp" id="fbDesc" placeholder="Fill in your details below…"></div>
-            </div>
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px">
-              <span style="font-size:12px;font-weight:700;color:#cbd5e1">Custom Fields &amp; Placeholders</span>
-              <button type="button" class="btn btn-g btn-sm" id="btnAddFbField"><i class="fas fa-plus"></i> Add Field</button>
-            </div>
-            <div id="fbFieldsWrap"></div>
-            <button type="submit" class="btn btn-p" style="align-self:flex-start"><i class="fas fa-check"></i> Save &amp; Publish Form</button>
-          </form>
-        </div>
-
-        <div class="card">
-          <div class="card-h"><h3>Published Product Forms</h3></div>
-          <div id="formsList"></div>
-        </div>
-      </div>
-    </div>
-
+    <!-- ===== 4. UNIFIED INBOX ===== -->
     <div class="page hide" id="pg-inbox">
       <div class="pg-head">
-        <div><h2>Unified Omnichannel Inbox</h2><p>Send WhatsApp Cloud API &amp; Gmail messages with dynamic variables and AI personalization.</p></div>
+        <div><h2>Unified Inbox</h2><p>WhatsApp &amp; Gmail with AI Draft and dynamic variables.</p></div>
       </div>
       <div class="inbox">
         <div class="inb-list">
@@ -216,183 +115,250 @@
         </div>
         <div class="inb-chat">
           <div class="chat-head">
-            <div style="display:flex;align-items:center;gap:10px">
-              <div class="conv-ic" id="chatAv"><i class="fas fa-user"></i></div>
-              <div><h4 id="chatName" style="font-size:14px">Select a lead</h4><p id="chatSub" style="font-size:11px;color:#64748b"></p></div>
+            <div><h4 id="chatName" style="font-size:14px">Select a lead</h4><p id="chatSub" style="font-size:11px;color:var(--muted)"></p></div>
+            <div style="display:flex;gap:6px;align-items:center">
+              <button class="btn btn-g btn-sm" id="btnSimInbound" title="Test 'On Message' Workflow"><i class="fas fa-bolt"></i> Sim Inbound</button>
+              <select class="sel" id="chatAiMode" style="width:auto"><option value="hybrid">Hybrid</option><option value="ai">AI Only</option><option value="human">Human</option></select>
             </div>
-            <select class="sel" id="chatAiMode" style="width:auto">
-              <option value="hybrid">Mode: Hybrid (AI + Human)</option>
-              <option value="ai">Mode: AI Only</option>
-              <option value="human">Mode: Human Handover</option>
-            </select>
           </div>
           <div class="chat-body" id="chatBody"></div>
           <form class="chat-compose" id="chatForm">
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-              <select class="sel" id="chatTplSelect" style="flex:1;min-width:180px"></select>
+              <select class="sel" id="chatTplSelect" style="flex:1;min-width:170px"></select>
               <button type="button" class="btn btn-p btn-sm" id="btnAiDraft"><i class="fas fa-wand-magic-sparkles"></i> AI Draft</button>
             </div>
             <div class="var-chips" id="chatVarChips" style="margin:0"></div>
-            <input class="inp" id="chatSubject" placeholder="Email Subject (supports {{customer_name}}, {{product_name}}…)" style="display:none">
+            <input class="inp" id="chatSubject" placeholder="Email Subject…" style="display:none">
             <div style="display:flex;gap:8px">
-              <input class="inp" id="chatInput" placeholder="Type a message or click a variable chip…" required>
-              <button type="submit" class="btn btn-p" id="chatSendBtn"><i class="fas fa-paper-plane"></i> Send</button>
+              <input class="inp" id="chatInput" placeholder="Type message or click a variable chip…" required>
+              <button type="submit" class="btn btn-p"><i class="fas fa-paper-plane"></i> Send</button>
             </div>
           </form>
         </div>
       </div>
     </div>
 
-    <div class="page hide" id="pg-team">
+    <!-- ===== 5. DYNAMIC N8N-STYLE WORKFLOW AUTOMATION BUILDER ===== -->
+    <div class="page hide" id="pg-workflows">
       <div class="pg-head">
-        <div><h2>Team Logins &amp; Dynamic AI Assignment</h2><p>Manage employee accounts and automatic lead routing (AI Agent, Round Robin, Least Loaded, Specific Employee).</p></div>
+        <div>
+          <h2>Visual Workflow Automation (n8n-Style)</h2>
+          <p>Build custom triggers, add delays (minutes / hours / days / weeks), and auto-execute WhatsApp, Gmail, AI &amp; Stage moves.</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-g btn-sm" id="btnProcessQueue"><i class="fas fa-play-circle"></i> Process Due Delays Now</button>
+          <button class="btn btn-p btn-sm" id="btnNewWorkflow"><i class="fas fa-plus"></i> New Workflow</button>
+        </div>
       </div>
 
-      <div class="card" id="superAdminCard" style="display:none;margin-bottom:18px;border-left:3px solid #a855f7">
-        <div class="card-h">
-          <h3><i class="fas fa-building" style="color:#a855f7;margin-right:6px"></i>Super Admin · Multi-Company Workspaces</h3>
-          <button class="btn btn-p btn-sm" id="btnNewCompanyModal">+ Provision Company</button>
-        </div>
-        <div class="grid-3" id="companiesGrid"></div>
-      </div>
-
-      <div class="grid-2" style="margin-bottom:18px">
-        <div class="card">
-          <div class="card-h"><h3>Add Employee Login</h3></div>
-          <form id="empForm" class="fgrid">
-            <div class="ff"><label>Name *</label><input class="inp" id="empName" required></div>
-            <div class="ff"><label>Email *</label><input class="inp" type="email" id="empEmail" required></div>
-            <div class="ff"><label>Password *</label><input class="inp" id="empPass" value="emp123" required></div>
-            <div class="ff"><label>Role</label><select class="sel" id="empRole"><option value="employee">Employee</option><option value="company_admin">Company Admin</option></select></div>
-            <div class="ff"><label>Department</label><input class="inp" id="empDept" value="Sales"></div>
-            <div class="ff"><label>Skills</label><input class="inp" id="empSkills" placeholder="Real Estate, SaaS"></div>
-            <div class="ff full"><button type="submit" class="btn btn-p btn-sm">+ Create Employee</button></div>
-          </form>
+      <div class="wf-layout">
+        <!-- Left: Workflows List + Scheduled Runs Queue -->
+        <div style="display:flex;flex-direction:column;gap:14px">
+          <div class="card" style="padding:14px">
+            <div class="card-h" style="margin-bottom:10px"><h3>Your Workflows</h3></div>
+            <div id="wfSidebarList"></div>
+          </div>
+          <div class="card" style="padding:14px">
+            <div class="card-h" style="margin-bottom:10px"><h3>Scheduled / Recent Runs</h3></div>
+            <div id="wfRunsList" style="max-height:240px;overflow-y:auto"></div>
+          </div>
         </div>
 
-        <div class="card">
-          <div class="card-h"><h3>Add Dynamic Assignment Rule</h3></div>
-          <form id="ruleForm" class="fgrid">
-            <div class="ff full"><label>Rule Name *</label><input class="inp" id="rName" required placeholder="e.g. High Value -> Senior Exec"></div>
-            <div class="ff"><label>Match Product</label><select class="sel" id="rProd"></select></div>
-            <div class="ff"><label>Min Deal Value (₹)</label><input class="inp" type="number" id="rMinVal" value="0"></div>
-            <div class="ff"><label>Strategy</label>
-              <select class="sel" id="rStrat">
-                <option value="ai_agent">AI Agent</option>
-                <option value="round_robin">Round Robin</option>
-                <option value="least_loaded">Least Loaded</option>
-                <option value="specific_employee">Specific Employee</option>
-              </select>
+        <!-- Right: Visual Interactive Canvas -->
+        <div class="card" style="padding:18px">
+          <div class="card-h">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+              <input class="inp" id="wfActiveName" style="width:260px;font-weight:700" placeholder="Workflow Name">
+              <label style="font-size:12px;display:flex;align-items:center;gap:5px;cursor:pointer">
+                <input type="checkbox" id="wfActiveToggle" checked> Active
+              </label>
             </div>
-            <div class="ff"><label>Target Employee</label><select class="sel" id="rTarget"></select></div>
-            <div class="ff"><label>Priority Order</label><input class="inp" type="number" id="rOrder" value="1" min="1"></div>
-            <div class="ff"><label>Source Contains</label><input class="inp" id="rSource" placeholder="Optional"></div>
-            <div class="ff full"><button type="submit" class="btn btn-p btn-sm">+ Save Rule</button></div>
-          </form>
-        </div>
-      </div>
+            <div style="display:flex;gap:8px">
+              <button class="btn btn-g btn-sm" id="btnTestRunWf"><i class="fas fa-flask"></i> Test Run</button>
+              <button class="btn btn-p btn-sm" id="btnSaveWf"><i class="fas fa-save"></i> Save Flow</button>
+              <button class="btn btn-d btn-sm" id="btnDeleteWf"><i class="fas fa-trash"></i></button>
+            </div>
+          </div>
 
-      <div class="grid-2">
-        <div class="card"><div class="card-h"><h3>Employees</h3></div><div id="empList"></div></div>
-        <div class="card"><div class="card-h"><h3>Active Routing Rules</h3></div><div id="rulesList"></div></div>
+          <div class="wf-canvas" id="wfCanvas"></div>
+        </div>
       </div>
     </div>
 
+    <!-- ===== 6. SUPPORT & CSAT ===== -->
     <div class="page hide" id="pg-support">
       <div class="pg-head">
-        <div><h2>Customer Complaints &amp; Feedback</h2><p>Track support tickets and collect post-resolution CSAT ratings.</p></div>
+        <div><h2>Customer Support &amp; CSAT</h2><p>Track complaints and collect customer ratings.</p></div>
       </div>
-      <div class="grid-2" style="margin-bottom:18px">
+      <div class="grid-2" style="margin-bottom:16px">
         <div class="card">
-          <div class="card-h"><h3>Create Support Ticket</h3></div>
+          <div class="card-h"><h3>Log Ticket</h3></div>
           <form id="ticketForm" class="fgrid">
-            <div class="ff"><label>Customer Name *</label><input class="inp" id="tktCust" required></div>
-            <div class="ff"><label>Phone / Email</label><input class="inp" id="tktContact"></div>
-            <div class="ff"><label>Category</label><select class="sel" id="tktCat"><option>General</option><option>Billing</option><option>Technical</option><option>Documents</option></select></div>
+            <div class="ff"><label>Customer *</label><input class="inp" id="tktCust" required></div>
+            <div class="ff"><label>Contact</label><input class="inp" id="tktContact"></div>
+            <div class="ff"><label>Category</label><select class="sel" id="tktCat"><option>General</option><option>Billing</option><option>Technical</option></select></div>
             <div class="ff"><label>Priority</label><select class="sel" id="tktPrio"><option>Low</option><option selected>Medium</option><option>High</option><option>Urgent</option></select></div>
             <div class="ff full"><label>Description *</label><textarea class="txt" id="tktDesc" rows="2" required></textarea></div>
-            <div class="ff full"><button type="submit" class="btn btn-p btn-sm">+ Log Ticket</button></div>
+            <div class="ff full"><button type="submit" class="btn btn-p btn-sm">+ Create Ticket</button></div>
           </form>
         </div>
-        <div class="card">
-          <div class="card-h"><h3>Customer CSAT Feedback</h3></div>
-          <div id="csatList" style="max-height:240px;overflow-y:auto"></div>
-        </div>
+        <div class="card"><div class="card-h"><h3>Recent CSAT Feedback</h3></div><div id="csatList" style="max-height:230px;overflow-y:auto"></div></div>
       </div>
       <div class="card" style="padding:0;overflow-x:auto">
-        <table class="tbl">
-          <thead><tr><th>ID</th><th>Customer</th><th>Category</th><th>Description</th><th>Priority</th><th>Status</th><th>CSAT</th></tr></thead>
-          <tbody id="ticketsBody"></tbody>
-        </table>
+        <table class="tbl"><thead><tr><th>ID</th><th>Customer</th><th>Category</th><th>Description</th><th>Priority</th><th>Status</th><th>CSAT</th></tr></thead><tbody id="ticketsBody"></tbody></table>
       </div>
     </div>
 
-    <div class="page hide" id="pg-connect">
+    <!-- ===== 7. SETTINGS (ALL TECHNICAL THINGS CLEANLY ORGANIZED HERE) ===== -->
+    <div class="page hide" id="pg-settings">
       <div class="pg-head">
-        <div><h2>DB-Driven Integrations &amp; Automation</h2><p>All WhatsApp, Gmail, AI &amp; n8n credentials are stored in Supabase DB — zero Vercel env changes needed.</p></div>
+        <div><h2>Settings &amp; Technical Setup</h2><p>All products, forms, dynamic variables, team rules, and DB-driven API keys in one clean place.</p></div>
       </div>
-      <div class="grid-2" style="margin-bottom:18px">
+
+      <div class="stabs" id="settingsTabs">
+        <button class="stab on" data-st="vars"><i class="fas fa-sliders"></i> Dynamic Variables</button>
+        <button class="stab" data-st="integrations"><i class="fas fa-plug"></i> WP, Gmail &amp; AI Keys</button>
+        <button class="stab" data-st="products"><i class="fas fa-box-open"></i> Products &amp; Forms</button>
+        <button class="stab" data-st="team"><i class="fas fa-users-cog"></i> Team &amp; Assignment</button>
+        <button class="stab" data-st="workspace"><i class="fas fa-building"></i> Workspaces</button>
+      </div>
+
+      <!-- TAB 1: DYNAMIC WP & MAIL VARIABLES -->
+      <div class="spanel on" id="sp-vars">
         <div class="card">
-          <div class="card-h"><h3>WhatsApp, Gmail, AI &amp; n8n Credentials</h3></div>
-          <form id="connectForm" style="display:flex;flex-direction:column;gap:12px">
-            <div class="fgrid">
+          <div class="card-h"><h3>Dynamic WhatsApp &amp; Mail Variables (Saved in DB)</h3></div>
+          <div class="grid-2">
+            <div>
+              <div id="setVarsList"></div>
+              <div style="display:flex;gap:8px;margin-top:8px">
+                <button class="btn btn-g btn-sm" id="btnAddVar">+ Add Variable</button>
+                <button class="btn btn-p btn-sm" id="btnSaveVars">Save Variables to DB</button>
+              </div>
+            </div>
+            <div>
+              <div style="font-size:12px;color:var(--muted);font-weight:600">Click chips to test live:</div>
+              <div class="var-chips" id="setVarChips"></div>
+              <textarea class="txt" id="setVarTest" rows="2">Hi {{customer_name}}, welcome to {{company_name}}! Book here: {{booking_link}}</textarea>
+              <div style="font-size:11px;color:var(--muted);font-weight:700;margin:8px 0 4px">LIVE PREVIEW</div>
+              <div style="padding:10px;border:1px dashed var(--border);border-radius:10px;font-size:13px" id="setVarPreview"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: INTEGRATIONS (100% DB-DRIVEN) -->
+      <div class="spanel" id="sp-integrations">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-h"><h3>WhatsApp, Gmail, AI &amp; n8n Credentials (DB)</h3></div>
+            <form id="connectForm" class="fgrid">
               <div class="ff"><label>WhatsApp Phone ID</label><input class="inp" id="cWpPhone"></div>
               <div class="ff"><label>Graph API Version</label><input class="inp" id="cWpVer" placeholder="v26.0"></div>
               <div class="ff"><label>Webhook Verify Token</label><input class="inp" id="cWpVerify"></div>
               <div class="ff"><label>WhatsApp Access Token</label><input class="inp" type="password" id="cWpToken"></div>
-              <div class="ff full"><div style="font-size:11px;color:#64748b">Meta Callback URL: <code id="cWpCallback"></code></div></div>
-
-              <div class="ff"><label>Mail Mode</label><select class="sel" id="cMailProv"><option value="gmail_smtp">Gmail SMTP (App Password)</option><option value="webhook">Apps Script / Webhook</option></select></div>
+              <div class="ff full"><div style="font-size:11px;color:var(--muted)">Meta Callback URL: <code id="cWpCallback"></code></div></div>
+              <div class="ff"><label>Mail Mode</label><select class="sel" id="cMailProv"><option value="gmail_smtp">Gmail SMTP</option><option value="webhook">Webhook / Apps Script</option></select></div>
               <div class="ff"><label>Sender Name</label><input class="inp" id="cMailFrom"></div>
               <div class="ff"><label>Gmail Address</label><input class="inp" type="email" id="cGmailUser"></div>
               <div class="ff"><label>Gmail App Password</label><input class="inp" type="password" id="cGmailPass"></div>
-              <div class="ff full"><label>Mail Webhook URL (if Webhook mode)</label><input class="inp" type="url" id="cMailHook"></div>
-
+              <div class="ff full"><label>Mail Webhook URL</label><input class="inp" type="url" id="cMailHook"></div>
               <div class="ff"><label>AI Provider</label><select class="sel" id="cAiProv"><option value="gemini">Google Gemini</option><option value="openai">OpenAI</option></select></div>
               <div class="ff"><label>AI Model</label><input class="inp" id="cAiModel" placeholder="gemini-4-hydrogen"></div>
               <div class="ff full"><label>AI API Key (DB-Stored)</label><input class="inp" type="password" id="cAiKey"></div>
               <div class="ff full"><label>AI Knowledge Base</label><textarea class="txt" id="cAiKb" rows="3"></textarea></div>
               <div class="ff full"><label>n8n Outgoing Webhook URL</label><input class="inp" type="url" id="cN8nUrl"></div>
-            </div>
-            <button type="submit" class="btn btn-p" style="align-self:flex-start"><i class="fas fa-save"></i> Save All to DB</button>
-          </form>
-        </div>
-
-        <div style="display:flex;flex-direction:column;gap:16px">
+              <div class="ff full"><button type="submit" class="btn btn-p" style="justify-self:start">Save Integrations to DB</button></div>
+            </form>
+          </div>
           <div class="card">
             <div class="card-h"><h3>Message Templates</h3></div>
-            <form id="tplForm" style="display:flex;flex-direction:column;gap:9px;margin-bottom:14px">
+            <form id="tplForm" style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px">
               <div class="fgrid">
                 <div class="ff"><label>Channel</label><select class="sel" id="tCh"><option value="whatsapp">WhatsApp</option><option value="email">Email</option></select></div>
-                <div class="ff"><label>Name *</label><input class="inp" id="tName" required placeholder="Welcome Msg"></div>
-                <div class="ff full"><label>Email Subject</label><input class="inp" id="tSubj" placeholder="Optional"></div>
+                <div class="ff"><label>Template Name *</label><input class="inp" id="tName" required></div>
+                <div class="ff full"><label>Email Subject</label><input class="inp" id="tSubj"></div>
               </div>
               <div class="var-chips" id="tplVarChips" style="margin:0"></div>
-              <textarea class="txt" id="tBody" rows="2" required placeholder="Hi {{customer_name}}, regarding {{product_name}}…"></textarea>
+              <textarea class="txt" id="tBody" rows="2" required placeholder="Hi {{customer_name}}…"></textarea>
               <button type="submit" class="btn btn-g btn-sm" style="align-self:flex-start">+ Save Template</button>
             </form>
             <div id="tplList"></div>
           </div>
+        </div>
+      </div>
 
+      <!-- TAB 3: PRODUCTS & MULTIPLE FORM BUILDERS -->
+      <div class="spanel" id="sp-products">
+        <div style="display:flex;justify-content:flex-end;margin-bottom:12px">
+          <button class="btn btn-p btn-sm" id="btnNewProductModal">+ Add Product</button>
+        </div>
+        <div class="grid-3" id="productsGrid" style="margin-bottom:18px"></div>
+        <div class="grid-2">
           <div class="card">
-            <div class="card-h"><h3>Active Lead Automation Flow</h3></div>
-            <div class="flow">
-              <div class="flow-node"><div class="flow-ic" style="background:#f59e0b22;color:#f59e0b"><i class="fas fa-bolt"></i></div><div class="flow-txt"><h5>Trigger: Dynamic Product Form</h5><p>Captures lead + custom placeholders into Lead DB</p></div></div>
-              <div class="flow-conn"></div>
-              <div class="flow-node"><div class="flow-ic" style="background:#a855f722;color:#a855f7"><i class="fas fa-robot"></i></div><div class="flow-txt"><h5>Dynamic AI / Employee Routing</h5><p>Evaluates product &amp; budget rules automatically</p></div></div>
-              <div class="flow-conn"></div>
-              <div class="flow-node"><div class="flow-ic" style="background:#25d36622;color:#25d366"><i class="fab fa-whatsapp"></i></div><div class="flow-txt"><h5>WhatsApp / Gmail + n8n Webhook</h5><p>Sends personalized messages with dynamic {{variables}}</p></div></div>
-            </div>
+            <div class="card-h"><h3 id="fbTitle">Dynamic Form Builder</h3><button class="btn btn-g btn-sm" id="btnResetFormBuilder">+ New Form</button></div>
+            <form id="formBuilderForm" style="display:flex;flex-direction:column;gap:10px">
+              <input type="hidden" id="fbId">
+              <div class="fgrid">
+                <div class="ff full"><label>Form Name *</label><input class="inp" id="fbName" required></div>
+                <div class="ff"><label>Product</label><select class="sel" id="fbProd"></select></div>
+                <div class="ff"><label>Pipeline</label><select class="sel" id="fbPipe"></select></div>
+                <div class="ff full"><label>Subtitle</label><input class="inp" id="fbDesc"></div>
+              </div>
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <strong style="font-size:12px">Custom Form Fields &amp; Placeholders</strong>
+                <button type="button" class="btn btn-g btn-sm" id="btnAddFbField">+ Add Field</button>
+              </div>
+              <div id="fbFieldsWrap"></div>
+              <button type="submit" class="btn btn-p btn-sm" style="align-self:flex-start">Save &amp; Publish Form</button>
+            </form>
           </div>
+          <div class="card"><div class="card-h"><h3>Published Product Forms</h3></div><div id="formsList"></div></div>
+        </div>
+      </div>
+
+      <!-- TAB 4: TEAM & ASSIGNMENT RULES -->
+      <div class="spanel" id="sp-team">
+        <div class="grid-2" style="margin-bottom:16px">
+          <div class="card">
+            <div class="card-h"><h3>Add Team Member</h3></div>
+            <form id="empForm" class="fgrid">
+              <div class="ff"><label>Name *</label><input class="inp" id="empName" required></div>
+              <div class="ff"><label>Email *</label><input class="inp" type="email" id="empEmail" required></div>
+              <div class="ff"><label>Department</label><input class="inp" id="empDept" value="Sales"></div>
+              <div class="ff"><label>Skills</label><input class="inp" id="empSkills" placeholder="Real Estate, SaaS"></div>
+              <div class="ff full"><button type="submit" class="btn btn-p btn-sm">+ Add Member</button></div>
+            </form>
+          </div>
+          <div class="card">
+            <div class="card-h"><h3>Dynamic AI / Employee Assignment Rule</h3></div>
+            <form id="ruleForm" class="fgrid">
+              <div class="ff full"><label>Rule Name *</label><input class="inp" id="rName" required></div>
+              <div class="ff"><label>Product</label><select class="sel" id="rProd"></select></div>
+              <div class="ff"><label>Min Deal Value (₹)</label><input class="inp" type="number" id="rMinVal" value="0"></div>
+              <div class="ff"><label>Strategy</label><select class="sel" id="rStrat"><option value="ai_agent">AI Agent</option><option value="round_robin">Round Robin</option><option value="least_loaded">Least Loaded</option><option value="specific_employee">Specific Employee</option></select></div>
+              <div class="ff"><label>Target Employee</label><select class="sel" id="rTarget"></select></div>
+              <div class="ff full"><button type="submit" class="btn btn-p btn-sm">+ Save Rule</button></div>
+            </form>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="card"><div class="card-h"><h3>Team Members</h3></div><div id="empList"></div></div>
+          <div class="card"><div class="card-h"><h3>Routing Rules</h3></div><div id="rulesList"></div></div>
+        </div>
+      </div>
+
+      <!-- TAB 5: WORKSPACES / COMPANIES -->
+      <div class="spanel" id="sp-workspace">
+        <div class="card">
+          <div class="card-h"><h3>Company Workspaces</h3><button class="btn btn-p btn-sm" id="btnNewComp">+ New Workspace</button></div>
+          <div class="grid-3" id="companiesGrid"></div>
         </div>
       </div>
     </div>
   </div>
 </div>
 
-<div class="overlay" id="overlay">
-  <div class="modal" id="modal"></div>
-</div>
+<div class="overlay" id="overlay"><div class="modal" id="modal"></div></div>
 <div class="toasts" id="toasts"></div>
 
 <script src="js/config.js"></script>
