@@ -1,11 +1,9 @@
 /**
- * NEXORA CRM — Data Layer (Supabase + Seamless Local Demo Fallback)
- * Designed for minimal API calls: no background polling, on-demand activity loading.
+ * NEXORA CRM — Data Layer (Supabase via Vercel Env Vars + Local Demo Fallback)
+ * Quota-friendly: zero background polling, on-demand activity loading.
  */
 window.NexoraDB = (function () {
   const LS_KEYS = {
-    URL: "nexora_supabase_url",
-    KEY: "nexora_supabase_key",
     STAGES: "nexora_demo_stages_v1",
     LEADS: "nexora_demo_leads_v1",
     ACTIVITIES: "nexora_demo_activities_v1"
@@ -14,15 +12,17 @@ window.NexoraDB = (function () {
   let supabaseClient = null;
   let mode = "demo"; // "supabase" | "demo"
 
-  function getCredentials() {
+  function getEnvConfig() {
     const cfg = window.NEXORA_CONFIG || {};
-    const url = (cfg.SUPABASE_URL || localStorage.getItem(LS_KEYS.URL) || "").trim();
-    const key = (cfg.SUPABASE_ANON_KEY || localStorage.getItem(LS_KEYS.KEY) || "").trim();
-    return { url, key };
+    return {
+      url: String(cfg.SUPABASE_URL || "").trim(),
+      key: String(cfg.SUPABASE_ANON_KEY || "").trim(),
+      orgId: String(cfg.ORG_ID || "default_org").trim()
+    };
   }
 
   function init() {
-    const { url, key } = getCredentials();
+    const { url, key } = getEnvConfig();
     if (url && key && window.supabase && typeof window.supabase.createClient === "function") {
       try {
         supabaseClient = window.supabase.createClient(url, key);
@@ -42,17 +42,6 @@ window.NexoraDB = (function () {
 
   function getMode() {
     return mode;
-  }
-
-  function saveCredentials(url, key) {
-    if (url && key) {
-      localStorage.setItem(LS_KEYS.URL, url.trim());
-      localStorage.setItem(LS_KEYS.KEY, key.trim());
-    } else {
-      localStorage.removeItem(LS_KEYS.URL);
-      localStorage.removeItem(LS_KEYS.KEY);
-    }
-    return init();
   }
 
   function uuid() {
@@ -113,11 +102,11 @@ window.NexoraDB = (function () {
 
   async function testConnection() {
     if (mode !== "supabase" || !supabaseClient) {
-      return { ok: false, message: "Not configured. Running in Demo Mode." };
+      return { ok: false, message: "SUPABASE_URL / SUPABASE_ANON_KEY not set in Vercel Env Vars. Running in Demo Mode." };
     }
-    const { data, error } = await supabaseClient.from("pipeline_stages").select("id").limit(1);
+    const { error } = await supabaseClient.from("pipeline_stages").select("id").limit(1);
     if (error) return { ok: false, message: error.message };
-    return { ok: true, message: "Connected to Supabase successfully!" };
+    return { ok: true, message: "Connected to Supabase via Vercel Environment Variables!" };
   }
 
   async function fetchStages() {
@@ -145,8 +134,9 @@ window.NexoraDB = (function () {
   }
 
   async function createLead(payload) {
+    const { orgId } = getEnvConfig();
     const record = {
-      org_id: (window.NEXORA_CONFIG && window.NEXORA_CONFIG.ORG_ID) || "default_org",
+      org_id: orgId,
       pipeline_id: payload.pipeline_id || null,
       stage_id: payload.stage_id,
       name: payload.name.trim(),
@@ -217,8 +207,9 @@ window.NexoraDB = (function () {
   }
 
   async function addActivity(leadId, type, content) {
+    const { orgId } = getEnvConfig();
     const record = {
-      org_id: (window.NEXORA_CONFIG && window.NEXORA_CONFIG.ORG_ID) || "default_org",
+      org_id: orgId,
       lead_id: leadId,
       type: type || "note",
       content: content.trim()
@@ -238,8 +229,7 @@ window.NexoraDB = (function () {
   return {
     init,
     getMode,
-    getCredentials,
-    saveCredentials,
+    getEnvConfig,
     testConnection,
     resetDemoData,
     fetchStages,

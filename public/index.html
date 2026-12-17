@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NEXORA CRM — V0.1 Workspace</title>
+  <title>NEXORA CRM — V0.1.1 Workspace</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -208,27 +208,23 @@
 
         <!-- VIEW 5: SETTINGS -->
         <section class="view" id="view-settings">
-          <div class="card" style="max-width:640px;">
+          <div class="card" style="max-width:680px;">
             <div class="card-header">
-              <h2 class="card-title">Supabase Database Connection</h2>
+              <h2 class="card-title">Vercel Environment Variables Status</h2>
+              <span id="envStatusBadge" class="mode-pill demo">Checking...</span>
             </div>
-            <p style="color:var(--text-muted); margin-bottom:16px; line-height:1.5;">
-              Paste your Supabase <strong>Project URL</strong> and <strong>Anon Public Key</strong> below to switch from Demo Mode to your live PostgreSQL database. For permanent public deployments, also paste them into <code>js/config.js</code>.
+            <p style="color:var(--text-muted); margin-bottom:16px; line-height:1.55;">
+              Credentials are injected automatically at deploy time via <code>build.js</code> from your <strong>Vercel → Project Settings → Environment Variables</strong> (0 secrets in Git, 0 serverless invocations at runtime).
             </p>
-            <form id="settingsForm" style="display:flex; flex-direction:column; gap:14px;">
-              <div class="form-field">
-                <label for="cfgSupabaseUrl">Supabase Project URL</label>
-                <input type="url" id="cfgSupabaseUrl" class="input" placeholder="https://your-project-id.supabase.co" />
-              </div>
-              <div class="form-field">
-                <label for="cfgSupabaseKey">Supabase Anon Public Key</label>
-                <input type="password" id="cfgSupabaseKey" class="input" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..." />
-              </div>
-              <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:4px;">
-                <button type="submit" class="btn btn-primary">Save & Connect</button>
-                <button type="button" class="btn" id="btnResetDemo">Reset Local Demo Data</button>
-              </div>
-            </form>
+            <div style="display:grid; grid-template-columns:1fr; gap:10px; background:#f8fafc; padding:14px; border-radius:10px; border:1px solid var(--border); margin-bottom:16px; font-size:13px;">
+              <div><span style="color:#64748b; font-size:11px; display:block;">SUPABASE_URL</span><strong id="envUrlDisplay">-</strong></div>
+              <div><span style="color:#64748b; font-size:11px; display:block;">SUPABASE_ANON_KEY</span><strong id="envKeyDisplay">-</strong></div>
+              <div><span style="color:#64748b; font-size:11px; display:block;">ORG_ID</span><strong id="envOrgDisplay">default_org</strong></div>
+            </div>
+            <div style="display:flex; gap:10px; flex-wrap:wrap;">
+              <button type="button" class="btn btn-primary" id="btnTestEnv">Test Supabase Connection</button>
+              <button type="button" class="btn" id="btnResetDemo">Reset Local Demo Data</button>
+            </div>
           </div>
         </section>
       </div>

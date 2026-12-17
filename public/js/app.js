@@ -1,5 +1,5 @@
 /**
- * NEXORA CRM V0.1 — Application Controller
+ * NEXORA CRM V0.1.1 — Application Controller
  */
 (function () {
   const state = {
@@ -48,10 +48,10 @@
     const pill = $("#modePill");
     if (mode === "supabase") {
       pill.className = "mode-pill live";
-      pill.innerHTML = '<span class="mode-dot"></span> Live Supabase';
+      pill.innerHTML = '<span class="mode-dot"></span> Live Supabase (Env)';
     } else {
       pill.className = "mode-pill demo";
-      pill.innerHTML = '<span class="mode-dot"></span> Demo Mode · Connect DB';
+      pill.innerHTML = '<span class="mode-dot"></span> Demo Mode · Set Vercel Env';
     }
   }
 
@@ -92,8 +92,7 @@
       pipeline: "Sales Pipeline",
       leads: "All Leads",
       forms: "Lead Capture Form",
-      settings: "Workspace & Supabase Settings",
-      roadmap: "Upcoming Modules"
+      settings: "Environment & Deployment Status"
     };
     $("#pageTitle").textContent = titles[viewName] || "NEXORA CRM";
     renderCurrentView();
@@ -132,7 +131,6 @@
     $("#kpiConversion").textContent = convRate + "%";
     $("#kpiRevenue").textContent = currency(wonRev);
 
-    // Stage breakdown bars
     const barsEl = $("#stageBreakdown");
     if (!state.stages.length) {
       barsEl.innerHTML = '<div class="empty-state">No pipeline stages found. Run supabase/schema.sql first.</div>';
@@ -154,7 +152,6 @@
       }).join("");
     }
 
-    // Recent leads
     const recentEl = $("#recentLeadsList");
     const recent = state.leads.slice(0, 6);
     if (!recent.length) {
@@ -219,7 +216,6 @@
         </div>`;
     }).join("");
 
-    // Bind drag-and-drop
     board.querySelectorAll(".lead-card").forEach(card => {
       card.addEventListener("dragstart", () => {
         state.draggedLeadId = card.dataset.leadId;
@@ -323,22 +319,19 @@
     const baseUrl = window.location.origin + window.location.pathname.replace(/index\.html$/, "");
     const formUrl = baseUrl + "form.html?source=Website%20Form";
     $("#directFormUrl").textContent = formUrl;
-    $("#iframeEmbedCode").textContent = `<iframe
-  src="${formUrl}"
-  width="100%"
-  height="580"
-  style="border:1px solid #e2e8f0; border-radius:12px;"
-  frameborder="0">
-</iframe>`;
+    $("#iframeEmbedCode").textContent = `<iframe\n  src="${formUrl}"\n  width="100%"\n  height="580"\n  style="border:1px solid #e2e8f0; border-radius:12px;"\n  frameborder="0">\n</iframe>`;
   }
 
   function renderSettings() {
-    const creds = window.NexoraDB.getCredentials();
-    $("#cfgSupabaseUrl").value = creds.url;
-    $("#cfgSupabaseKey").value = creds.key;
+    const cfg = window.NexoraDB.getEnvConfig();
+    const isLive = window.NexoraDB.getMode() === "supabase";
+    $("#envStatusBadge").textContent = isLive ? "Connected via Vercel Environment Variables" : "Demo Mode (Env Vars Not Set)";
+    $("#envStatusBadge").className = "mode-pill " + (isLive ? "live" : "demo");
+    $("#envUrlDisplay").textContent = cfg.url ? cfg.url : "Not configured";
+    $("#envKeyDisplay").textContent = cfg.key ? cfg.key.slice(0, 14) + "••••••••••••••••" : "Not configured";
+    $("#envOrgDisplay").textContent = cfg.orgId;
   }
 
-  // Modal: Add / Edit Lead
   function openLeadModal(lead = null) {
     $("#leadModalTitle").textContent = lead ? "Edit Lead" : "Add New Lead";
     $("#leadId").value = lead ? lead.id : "";
@@ -395,7 +388,6 @@
     }
   }
 
-  // Slide-over Drawer: Lead Details & Timeline (on-click activity fetch!)
   async function openLeadDrawer(leadId) {
     const lead = state.leads.find(l => l.id === leadId);
     if (!lead) return;
@@ -448,8 +440,7 @@
     const rows = state.leads.map(l => [
       l.name, l.phone, l.email, getStageName(l.stage_id), l.priority, l.deal_value, l.source, l.assigned_to, l.created_at
     ].map(v => '"' + String(v || "").replace(/"/g, '""') + '"').join(","));
-    const csv = [headers.join(","), ...rows].join("
-");
+    const csv = [headers.join(","), ...rows].join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -460,7 +451,6 @@
     toast("Exported leads CSV");
   }
 
-  // Event Wiring
   function bindEvents() {
     $$(".nav-btn").forEach(btn => {
       btn.addEventListener("click", () => {
@@ -532,19 +522,9 @@
       toast("Direct Form URL copied!");
     });
 
-    $("#settingsForm").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const url = $("#cfgSupabaseUrl").value.trim();
-      const key = $("#cfgSupabaseKey").value.trim();
-      window.NexoraDB.saveCredentials(url, key);
-      updateModePill();
-      if (url && key) {
-        const res = await window.NexoraDB.testConnection();
-        toast(res.message, res.ok ? "success" : "error");
-      } else {
-        toast("Switched to Demo Mode");
-      }
-      await loadAllData();
+    $("#btnTestEnv").addEventListener("click", async () => {
+      const res = await window.NexoraDB.testConnection();
+      toast(res.message, res.ok ? "success" : "error");
     });
 
     $("#btnResetDemo").addEventListener("click", async () => {

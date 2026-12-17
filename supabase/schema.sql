@@ -1,5 +1,5 @@
 -- ============================================================
--- NEXORA CRM V0.1 — Supabase PostgreSQL Schema (No Auth Mode)
+-- NEXORA CRM V0.1.1 — Supabase PostgreSQL Schema (No Auth Mode)
 -- Run this once in Supabase Dashboard -> SQL Editor -> New Query
 -- ============================================================
 
