@@ -4,12 +4,10 @@ function getSupabaseEnv() {
     supaKey: (process.env.SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || "").trim()
   };
 }
-
 function sbHeaders() {
   const { supaKey } = getSupabaseEnv();
   return { apikey: supaKey, Authorization: `Bearer ${supaKey}`, "Content-Type": "application/json", Prefer: "return=representation" };
 }
-
 async function fetchCompanySettings(companyId) {
   const { supaUrl, supaKey } = getSupabaseEnv();
   if (!supaUrl || !supaKey) return null;
@@ -19,5 +17,4 @@ async function fetchCompanySettings(companyId) {
   const rows = await res.json();
   return Array.isArray(rows) && rows[0] ? rows[0] : null;
 }
-
 module.exports = { getSupabaseEnv, sbHeaders, fetchCompanySettings };

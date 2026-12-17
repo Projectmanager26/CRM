@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>NexusCRM V5 · Visual AI Workflow &amp; Multi-Pipeline CRM</title>
+<title>NexusCRM V5.1 · Visual AI Workflow &amp; Multi-Pipeline CRM</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,500;14..32,600;14..32,700;14..32,800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
 <link rel="stylesheet" href="css/styles.css">
@@ -12,7 +12,6 @@
 <body>
 
 <div class="shell">
-  <!-- SIMPLE, CLEAN SIDEBAR (Technical things moved into Settings) -->
   <aside class="side">
     <div class="brand">
       <div class="brand-mark">N</div>
@@ -33,7 +32,6 @@
     </div>
   </aside>
 
-  <!-- MAIN WORKSPACE -->
   <div class="main">
     <div class="topbar">
       <h1 id="pageTitle">Dashboard</h1>
@@ -41,7 +39,7 @@
       <span class="mode-pill demo" id="dbModeBadge">Checking…</span>
       <div class="top-actions">
         <div class="search"><i class="fas fa-search"></i><input placeholder="Search leads…" id="globalSearch"></div>
-        <button class="btn btn-g btn-sm" id="btnTheme" title="Toggle Light / Dark Mode"><i class="fas fa-sun"></i></button>
+        <button class="btn btn-g btn-sm" id="btnTheme" title="Switch Light / Dark Mode"><i class="fas fa-moon"></i> Dark Mode</button>
         <button class="btn btn-g btn-sm" id="btnSync" title="Sync Database"><i class="fas fa-rotate"></i></button>
         <button class="btn btn-wa btn-sm" id="btnTopWA"><i class="fab fa-whatsapp"></i> WhatsApp</button>
         <button class="btn btn-em btn-sm" id="btnTopEM"><i class="fas fa-envelope"></i> Email</button>
@@ -49,7 +47,7 @@
       </div>
     </div>
 
-    <!-- ===== 1. DASHBOARD (Clean & Focused) ===== -->
+    <!-- 1. DASHBOARD -->
     <div class="page" id="pg-dashboard">
       <div class="kpi-row" id="kpis"></div>
       <div class="dash-grid">
@@ -64,7 +62,7 @@
       </div>
     </div>
 
-    <!-- ===== 2. MULTIPLE PIPELINES KANBAN ===== -->
+    <!-- 2. PIPELINES -->
     <div class="page hide" id="pg-pipeline">
       <div class="pg-head">
         <div><h2>Sales Pipelines</h2><p>Drag cards between stages — any active "Stage Change" workflow fires automatically.</p></div>
@@ -78,7 +76,7 @@
       <div class="kanban" id="kanban"></div>
     </div>
 
-    <!-- ===== 3. DYNAMIC LEAD DB ===== -->
+    <!-- 3. LEAD DB -->
     <div class="page hide" id="pg-leaddb">
       <div class="pg-head">
         <div><h2>Lead Database</h2><p id="leadDbCount">Auto-generated columns from your Form Builder fields.</p></div>
@@ -100,7 +98,7 @@
       </div>
     </div>
 
-    <!-- ===== 4. UNIFIED INBOX ===== -->
+    <!-- 4. INBOX -->
     <div class="page hide" id="pg-inbox">
       <div class="pg-head">
         <div><h2>Unified Inbox</h2><p>WhatsApp &amp; Gmail with AI Draft and dynamic variables.</p></div>
@@ -138,7 +136,7 @@
       </div>
     </div>
 
-    <!-- ===== 5. DYNAMIC N8N-STYLE WORKFLOW AUTOMATION BUILDER ===== -->
+    <!-- 5. WORKFLOWS (n8n-STYLE) -->
     <div class="page hide" id="pg-workflows">
       <div class="pg-head">
         <div>
@@ -152,7 +150,6 @@
       </div>
 
       <div class="wf-layout">
-        <!-- Left: Workflows List + Scheduled Runs Queue -->
         <div style="display:flex;flex-direction:column;gap:14px">
           <div class="card" style="padding:14px">
             <div class="card-h" style="margin-bottom:10px"><h3>Your Workflows</h3></div>
@@ -164,7 +161,6 @@
           </div>
         </div>
 
-        <!-- Right: Visual Interactive Canvas -->
         <div class="card" style="padding:18px">
           <div class="card-h">
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
@@ -185,7 +181,7 @@
       </div>
     </div>
 
-    <!-- ===== 6. SUPPORT & CSAT ===== -->
+    <!-- 6. SUPPORT -->
     <div class="page hide" id="pg-support">
       <div class="pg-head">
         <div><h2>Customer Support &amp; CSAT</h2><p>Track complaints and collect customer ratings.</p></div>
@@ -209,7 +205,7 @@
       </div>
     </div>
 
-    <!-- ===== 7. SETTINGS (ALL TECHNICAL THINGS CLEANLY ORGANIZED HERE) ===== -->
+    <!-- 7. SETTINGS HUB -->
     <div class="page hide" id="pg-settings">
       <div class="pg-head">
         <div><h2>Settings &amp; Technical Setup</h2><p>All products, forms, dynamic variables, team rules, and DB-driven API keys in one clean place.</p></div>
@@ -223,7 +219,6 @@
         <button class="stab" data-st="workspace"><i class="fas fa-building"></i> Workspaces</button>
       </div>
 
-      <!-- TAB 1: DYNAMIC WP & MAIL VARIABLES -->
       <div class="spanel on" id="sp-vars">
         <div class="card">
           <div class="card-h"><h3>Dynamic WhatsApp &amp; Mail Variables (Saved in DB)</h3></div>
@@ -246,7 +241,6 @@
         </div>
       </div>
 
-      <!-- TAB 2: INTEGRATIONS (100% DB-DRIVEN) -->
       <div class="spanel" id="sp-integrations">
         <div class="grid-2">
           <div class="card">
@@ -287,7 +281,6 @@
         </div>
       </div>
 
-      <!-- TAB 3: PRODUCTS & MULTIPLE FORM BUILDERS -->
       <div class="spanel" id="sp-products">
         <div style="display:flex;justify-content:flex-end;margin-bottom:12px">
           <button class="btn btn-p btn-sm" id="btnNewProductModal">+ Add Product</button>
@@ -316,7 +309,6 @@
         </div>
       </div>
 
-      <!-- TAB 4: TEAM & ASSIGNMENT RULES -->
       <div class="spanel" id="sp-team">
         <div class="grid-2" style="margin-bottom:16px">
           <div class="card">
@@ -347,7 +339,6 @@
         </div>
       </div>
 
-      <!-- TAB 5: WORKSPACES / COMPANIES -->
       <div class="spanel" id="sp-workspace">
         <div class="card">
           <div class="card-h"><h3>Company Workspaces</h3><button class="btn btn-p btn-sm" id="btnNewComp">+ New Workspace</button></div>

@@ -6,7 +6,7 @@ module.exports = async function handler(req, res) {
     const s = await fetchCompanySettings(companyId);
     const provider = String(s?.ai_provider || "gemini").trim(), apiKey = String(s?.ai_api_key || "").trim();
     const model = String(s?.ai_model || (provider === "openai" ? "gpt-4o-mini" : "gemini-4-hydrogen")).trim();
-    if (!apiKey) return res.status(400).json({ ok: false, error: "AI API Key not set in Settings -> Integrations." });
+    if (!apiKey) return res.status(400).json({ ok: false, error: "AI API Key not set in Settings -> WP, Gmail & AI Keys." });
     const needsHandover = ["human", "agent", "manager", "discount", "complaint", "refund", "angry"].some((k) => String(customerMessage || "").toLowerCase().includes(k));
     const sys = `You are the AI CRM Assistant for ${s?.ai_business_name || "NexusCRM"}. Channel: ${channel.toUpperCase()}. Tone: ${s?.ai_tone || "Helpful and concise"}.\nKnowledge Base: ${s?.ai_knowledge_base || ""}\nVariables: ${JSON.stringify(dynamicVars)}\nLead: ${lead.name || "Customer"}, Product: ${lead.product_name || "General"}, Custom: ${JSON.stringify(lead.custom_fields || {})}. Keep WhatsApp replies under 60 words.`;
     const usr = customerMessage ? `Customer wrote: "${customerMessage}". Write the best reply.` : `Write a personalized ${channel} follow-up for ${lead.name || "this lead"}.`;

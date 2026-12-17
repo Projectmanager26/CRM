@@ -12,7 +12,7 @@ module.exports = async function handler(req, res) {
       return res.status(r.ok ? 200 : 502).json({ ok: r.ok });
     }
     const user = String(s?.gmail_user || "").trim(), pass = String(s?.gmail_app_password || "").trim();
-    if (!user || !pass) return res.status(400).json({ ok: false, error: "Gmail credentials not set in Settings -> Integrations." });
+    if (!user || !pass) return res.status(400).json({ ok: false, error: "Gmail credentials not set in Settings -> WP, Gmail & AI Keys." });
     const transporter = nodemailer.createTransport({ service: "gmail", auth: { user, pass } });
     const info = await transporter.sendMail({ from: fromName ? `"${fromName}" <${user}>` : user, to, subject: subject || "NexusCRM Update", text: body });
     return res.status(200).json({ ok: true, messageId: info.messageId });

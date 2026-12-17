@@ -7,7 +7,7 @@ module.exports = async function handler(req, res) {
     if (!cleanTo) return res.status(400).json({ ok: false, error: "Valid phone number required." });
     const s = await fetchCompanySettings(companyId);
     const phoneId = String(s?.wp_phone_id || "").trim(), token = String(s?.wp_access_token || "").trim(), ver = String(s?.wp_api_version || "v26.0").trim();
-    if (!phoneId || !token) return res.status(400).json({ ok: false, error: "WhatsApp keys not set in Settings -> Integrations." });
+    if (!phoneId || !token) return res.status(400).json({ ok: false, error: "WhatsApp keys not set in Settings -> WP, Gmail & AI Keys." });
     const r = await fetch(`https://graph.facebook.com/${encodeURIComponent(ver)}/${encodeURIComponent(phoneId)}/messages`, {
       method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ messaging_product: "whatsapp", recipient_type: "individual", to: cleanTo, type: "text", text: { preview_url: true, body: String(message || "") } })

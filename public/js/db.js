@@ -1,8 +1,8 @@
 /**
- * NexusCRM V5 — Open, Zero-Friction Data Layer + Dynamic Workflow Queue
+ * NexusCRM V5.1 — Open, Resilient Data Layer + Dynamic Workflow Queue
  */
 window.NexoraDB = (function () {
-  const LS_KEY = "nexus_v5_demo_store";
+  const LS_KEY = "nexus_v51_demo_store";
   let sb = null;
   let mode = "demo";
 
@@ -66,10 +66,10 @@ window.NexoraDB = (function () {
         { id: "st-1", company_id: c1, pipeline_id: pipe1, name: "New Inquiry", position: 1, color: "#6366f1" },
         { id: "st-2", company_id: c1, pipeline_id: pipe1, name: "Site Visit", position: 2, color: "#8b5cf6" },
         { id: "st-3", company_id: c1, pipeline_id: pipe1, name: "Proposal", position: 3, color: "#a855f7" },
-        { id: "st-4", company_id: c1, pipeline_id: pipe1, name: "Closed Won", position: 4, color: "#34d399" },
+        { id: "st-4", company_id: c1, pipeline_id: pipe1, name: "Closed Won", position: 4, color: "#10b981" },
         { id: "st-5", company_id: c1, pipeline_id: pipe2, name: "New Signup", position: 1, color: "#6366f1" },
         { id: "st-6", company_id: c1, pipeline_id: pipe2, name: "Live Demo", position: 2, color: "#f59e0b" },
-        { id: "st-7", company_id: c1, pipeline_id: pipe2, name: "Subscribed", position: 3, color: "#34d399" }
+        { id: "st-7", company_id: c1, pipeline_id: pipe2, name: "Subscribed", position: 3, color: "#10b981" }
       ],
       forms: [
         { id: f1, company_id: c1, product_id: p1, pipeline_id: pipe1, name: "Property Site Visit Form", description: "Book a private tour.", accent_color: "#6366f1", submit_label: "Book Visit", submissions_count: 2, fields: [
@@ -111,15 +111,11 @@ window.NexoraDB = (function () {
         },
         {
           id: "wf-2", company_id: c1, name: "Stage Change WhatsApp Alert", trigger_type: "stage_change", trigger_config: { stage_name: "" }, active: true, runs_count: 0,
-          steps: [
-            { id: "s1", type: "whatsapp", label: "Send Stage Update", message: "Hi {{customer_name}}, your inquiry moved to {{stage_name}}!" }
-          ]
+          steps: [{ id: "s1", type: "whatsapp", label: "Send Stage Update", message: "Hi {{customer_name}}, your inquiry moved to {{stage_name}}!" }]
         },
         {
           id: "wf-3", company_id: c1, name: "Incoming Message AI Reply", trigger_type: "on_message", trigger_config: {}, active: true, runs_count: 0,
-          steps: [
-            { id: "s1", type: "ai_reply", label: "AI Agent Auto-Reply", channel: "whatsapp" }
-          ]
+          steps: [{ id: "s1", type: "ai_reply", label: "AI Agent Auto-Reply", channel: "whatsapp" }]
         }
       ],
       workflow_runs: []
@@ -152,11 +148,14 @@ window.NexoraDB = (function () {
   async function fetchPipelines(cid) { if (mode === "supabase") { const { data, error } = await sb.from("nexora_pipelines").select("*").eq("company_id", cid).order("created_at", { ascending: true }); if (error) throw error; return data || []; } return ensureDemo().pipelines.filter((p) => p.company_id === cid); }
   async function fetchStages(cid) { if (mode === "supabase") { const { data, error } = await sb.from("nexora_stages").select("*").eq("company_id", cid).order("position", { ascending: true }); if (error) throw error; return data || []; } return ensureDemo().stages.filter((st) => st.company_id === cid).sort((a, b) => a.position - b.position); }
   async function createPipeline(cid, { name, product_id, stagesList }) {
+    if (!cid) throw new Error("Workspace not initialized. Run supabase/schema_v5.sql first.");
     const names = (stagesList && stagesList.length) ? stagesList : ["New Inquiry", "Qualified", "Proposal", "Closed Won"];
-    const colors = ["#6366f1", "#8b5cf6", "#a855f7", "#f59e0b", "#34d399"];
+    const colors = ["#6366f1", "#8b5cf6", "#a855f7", "#f59e0b", "#10b981"];
     if (mode === "supabase") {
-      const { data: pipe, error } = await sb.from("nexora_pipelines").insert([{ company_id: cid, product_id: product_id || null, name: name.trim() }]).select().single(); if (error) throw error;
-      await sb.from("nexora_stages").insert(names.map((n, i) => ({ company_id: cid, pipeline_id: pipe.id, name: n.trim(), position: i + 1, color: colors[i % colors.length] })));
+      const { data: pipe, error } = await sb.from("nexora_pipelines").insert([{ company_id: cid, product_id: product_id || null, name: name.trim() }]).select().single();
+      if (error) throw error;
+      const { error: stErr } = await sb.from("nexora_stages").insert(names.map((n, i) => ({ company_id: cid, pipeline_id: pipe.id, name: n.trim(), position: i + 1, color: colors[i % colors.length] })));
+      if (stErr) throw stErr;
       return pipe;
     }
     const s = ensureDemo(), pipe = { id: uuid(), company_id: cid, product_id: product_id || null, name: name.trim() };
@@ -234,7 +233,6 @@ window.NexoraDB = (function () {
   async function fetchFeedbacks(cid) { if (mode === "supabase") { const { data, error } = await sb.from("nexora_feedbacks").select("*").eq("company_id", cid).order("created_at", { ascending: false }); if (error) throw error; return data || []; } return ensureDemo().feedbacks.filter((f) => f.company_id === cid); }
   async function createFeedback(cid, f) { const rec = { company_id: cid, ticket_id: f.ticket_id || null, lead_id: f.lead_id || null, customer_name: f.customer_name.trim(), rating: Number(f.rating), comment: (f.comment || "").trim() }; if (mode === "supabase") { const { data, error } = await sb.from("nexora_feedbacks").insert([rec]).select().single(); if (error) throw error; return data; } const s = ensureDemo(), c = { ...rec, id: uuid(), created_at: new Date().toISOString() }; s.feedbacks.unshift(c); saveDemo(s); return c; }
 
-  // ===== V5 DYNAMIC WORKFLOWS & EXECUTION RUNS =====
   async function fetchWorkflows(cid) { if (mode === "supabase") { const { data, error } = await sb.from("nexora_workflows").select("*").eq("company_id", cid).order("created_at", { ascending: false }); if (error) throw error; return data || []; } return ensureDemo().workflows.filter((w) => w.company_id === cid); }
   async function saveWorkflow(cid, wf) {
     const rec = { company_id: cid, name: wf.name.trim(), trigger_type: wf.trigger_type, trigger_config: wf.trigger_config || {}, steps: Array.isArray(wf.steps) ? wf.steps : [], active: wf.active !== false };

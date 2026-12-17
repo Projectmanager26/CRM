@@ -1,9 +1,7 @@
 -- ============================================================
--- NexusCRM V5.0 — Complete Schema (Zero Security / Full Open Mode)
--- Safe to run on fresh DB OR on top of V3/V4!
--- Adds Dynamic n8n-Style Workflows + Scheduled Delay Queue.
+-- NexusCRM V5.1 — Complete Open Schema (Zero Security / Full Grants)
+-- Safe on fresh DB OR existing V3/V4/V5 databases!
 -- ============================================================
-
 CREATE TABLE IF NOT EXISTS public.nexora_companies (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), name TEXT NOT NULL, industry TEXT DEFAULT 'Universal', plan TEXT DEFAULT 'Pro', status TEXT DEFAULT 'Active', created_at TIMESTAMPTZ DEFAULT now());
 CREATE TABLE IF NOT EXISTS public.nexora_users (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), company_id UUID REFERENCES public.nexora_companies(id) ON DELETE CASCADE, name TEXT NOT NULL, email TEXT UNIQUE NOT NULL, password TEXT DEFAULT '1234', role TEXT NOT NULL DEFAULT 'employee', department TEXT DEFAULT 'Sales', designation TEXT DEFAULT 'Executive', skills TEXT DEFAULT '', active BOOLEAN DEFAULT true, created_at TIMESTAMPTZ DEFAULT now());
 CREATE TABLE IF NOT EXISTS public.nexora_products (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), company_id UUID NOT NULL REFERENCES public.nexora_companies(id) ON DELETE CASCADE, name TEXT NOT NULL, category TEXT DEFAULT 'General', price NUMERIC(12, 2) DEFAULT 0, color TEXT DEFAULT '#6366f1', description TEXT DEFAULT '', created_at TIMESTAMPTZ DEFAULT now());
@@ -18,33 +16,8 @@ CREATE TABLE IF NOT EXISTS public.nexora_templates (id UUID PRIMARY KEY DEFAULT 
 CREATE TABLE IF NOT EXISTS public.nexora_messages (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), company_id UUID NOT NULL REFERENCES public.nexora_companies(id) ON DELETE CASCADE, lead_id UUID REFERENCES public.nexora_leads(id) ON DELETE CASCADE, channel TEXT NOT NULL, direction TEXT NOT NULL, recipient TEXT DEFAULT '', subject TEXT DEFAULT '', body TEXT NOT NULL, status TEXT DEFAULT 'sent', is_ai BOOLEAN DEFAULT false, created_at TIMESTAMPTZ DEFAULT now());
 CREATE TABLE IF NOT EXISTS public.nexora_tickets (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), company_id UUID NOT NULL REFERENCES public.nexora_companies(id) ON DELETE CASCADE, ticket_code TEXT NOT NULL, lead_id UUID REFERENCES public.nexora_leads(id) ON DELETE SET NULL, customer_name TEXT NOT NULL, contact TEXT DEFAULT '', category TEXT DEFAULT 'General', description TEXT NOT NULL, priority TEXT DEFAULT 'Medium', status TEXT DEFAULT 'Open', assigned_user_id UUID REFERENCES public.nexora_users(id) ON DELETE SET NULL, assigned_name TEXT DEFAULT 'Support Team', created_at TIMESTAMPTZ DEFAULT now(), resolved_at TIMESTAMPTZ);
 CREATE TABLE IF NOT EXISTS public.nexora_feedbacks (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), company_id UUID NOT NULL REFERENCES public.nexora_companies(id) ON DELETE CASCADE, ticket_id UUID REFERENCES public.nexora_tickets(id) ON DELETE SET NULL, lead_id UUID REFERENCES public.nexora_leads(id) ON DELETE SET NULL, customer_name TEXT NOT NULL, rating INT NOT NULL, comment TEXT DEFAULT '', created_at TIMESTAMPTZ DEFAULT now());
-
--- NEW V5: Dynamic n8n-Style Workflows + Scheduled Delay Execution Queue
-CREATE TABLE IF NOT EXISTS public.nexora_workflows (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  company_id UUID NOT NULL REFERENCES public.nexora_companies(id) ON DELETE CASCADE,
-  name TEXT NOT NULL,
-  trigger_type TEXT NOT NULL DEFAULT 'new_lead', -- 'new_lead' | 'stage_change' | 'on_message' | 'ticket_created'
-  trigger_config JSONB DEFAULT '{}'::jsonb,       -- e.g. {"stage_name": "Qualified"}
-  steps JSONB NOT NULL DEFAULT '[]'::jsonb,       -- Array of action & delay nodes
-  active BOOLEAN DEFAULT true,
-  runs_count INT DEFAULT 0,
-  created_at TIMESTAMPTZ DEFAULT now()
-);
-
-CREATE TABLE IF NOT EXISTS public.nexora_workflow_runs (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  company_id UUID NOT NULL REFERENCES public.nexora_companies(id) ON DELETE CASCADE,
-  workflow_id UUID REFERENCES public.nexora_workflows(id) ON DELETE CASCADE,
-  lead_id UUID REFERENCES public.nexora_leads(id) ON DELETE CASCADE,
-  lead_name TEXT DEFAULT '',
-  workflow_name TEXT DEFAULT '',
-  current_step INT DEFAULT 0,
-  status TEXT DEFAULT 'waiting', -- 'waiting' | 'completed' | 'failed'
-  next_run_at TIMESTAMPTZ DEFAULT now(),
-  logs JSONB DEFAULT '[]'::jsonb,
-  created_at TIMESTAMPTZ DEFAULT now()
-);
+CREATE TABLE IF NOT EXISTS public.nexora_workflows (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), company_id UUID NOT NULL REFERENCES public.nexora_companies(id) ON DELETE CASCADE, name TEXT NOT NULL, trigger_type TEXT NOT NULL DEFAULT 'new_lead', trigger_config JSONB DEFAULT '{}'::jsonb, steps JSONB NOT NULL DEFAULT '[]'::jsonb, active BOOLEAN DEFAULT true, runs_count INT DEFAULT 0, created_at TIMESTAMPTZ DEFAULT now());
+CREATE TABLE IF NOT EXISTS public.nexora_workflow_runs (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), company_id UUID NOT NULL REFERENCES public.nexora_companies(id) ON DELETE CASCADE, workflow_id UUID REFERENCES public.nexora_workflows(id) ON DELETE CASCADE, lead_id UUID REFERENCES public.nexora_leads(id) ON DELETE CASCADE, lead_name TEXT DEFAULT '', workflow_name TEXT DEFAULT '', current_step INT DEFAULT 0, status TEXT DEFAULT 'waiting', next_run_at TIMESTAMPTZ DEFAULT now(), logs JSONB DEFAULT '[]'::jsonb, created_at TIMESTAMPTZ DEFAULT now());
 
 GRANT USAGE ON SCHEMA public TO anon, authenticated;
 GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated;
@@ -67,7 +40,6 @@ ALTER TABLE public.nexora_feedbacks DISABLE ROW LEVEL SECURITY;
 ALTER TABLE public.nexora_workflows DISABLE ROW LEVEL SECURITY;
 ALTER TABLE public.nexora_workflow_runs DISABLE ROW LEVEL SECURITY;
 
--- Seed 1 default workflow if none exist
 DO $$
 DECLARE v_cid UUID;
 BEGIN
@@ -76,22 +48,12 @@ BEGIN
     INSERT INTO public.nexora_companies (name, industry, plan) VALUES ('NexusCRM Workspace', 'Universal', 'Enterprise') RETURNING id INTO v_cid;
     INSERT INTO public.nexora_settings (company_id, ai_business_name) VALUES (v_cid, 'NexusCRM Workspace') ON CONFLICT DO NOTHING;
   END IF;
-
   IF NOT EXISTS (SELECT 1 FROM public.nexora_workflows LIMIT 1) THEN
     INSERT INTO public.nexora_workflows (company_id, name, trigger_type, trigger_config, steps, active)
     VALUES
-      (v_cid, 'New Lead Welcome + 2-Day Follow-up', 'new_lead', '{}'::jsonb, '[
-        {"id":"s1","type":"assign","label":"Auto-Assign Lead (AI / Team)","strategy":"auto"},
-        {"id":"s2","type":"whatsapp","label":"Send WhatsApp Welcome","message":"Hi {{customer_name}}, welcome to {{company_name}}! Book your demo: {{booking_link}}"},
-        {"id":"s3","type":"delay","label":"Wait 2 Days","delay_value":2,"delay_unit":"days"},
-        {"id":"s4","type":"email","label":"Send Follow-up Email","subject":"Checking in — {{company_name}}","message":"Hi {{customer_name}}, just following up on your inquiry for {{product_name}}!"}
-      ]'::jsonb, true),
-      (v_cid, 'Stage Change Notification', 'stage_change', '{"stage_name":""}'::jsonb, '[
-        {"id":"s1","type":"whatsapp","label":"Send Stage Update on WhatsApp","message":"Hi {{customer_name}}, your inquiry moved to {{stage_name}}! Call {{support_phone}} anytime."}
-      ]'::jsonb, true),
-      (v_cid, 'Incoming Message AI Reply', 'on_message', '{}'::jsonb, '[
-        {"id":"s1","type":"ai_reply","label":"Generate & Send AI Reply","channel":"whatsapp"}
-      ]'::jsonb, true);
+      (v_cid, 'New Lead Welcome + 2-Day Follow-up', 'new_lead', '{}'::jsonb, '[{"id":"s1","type":"assign","label":"Auto-Assign Lead (AI / Team)","strategy":"auto"},{"id":"s2","type":"whatsapp","label":"Send WhatsApp Welcome","message":"Hi {{customer_name}}, welcome to {{company_name}}! Book your demo: {{booking_link}}"},{"id":"s3","type":"delay","label":"Wait 2 Days","delay_value":2,"delay_unit":"days"},{"id":"s4","type":"email","label":"Send Follow-up Email","subject":"Checking in — {{company_name}}","message":"Hi {{customer_name}}, following up on {{product_name}}!"}]'::jsonb, true),
+      (v_cid, 'Stage Change WhatsApp Alert', 'stage_change', '{"stage_name":""}'::jsonb, '[{"id":"s1","type":"whatsapp","label":"Send Stage Update","message":"Hi {{customer_name}}, your inquiry moved to {{stage_name}}!"}]'::jsonb, true),
+      (v_cid, 'Incoming Message AI Reply', 'on_message', '{}'::jsonb, '[{"id":"s1","type":"ai_reply","label":"AI Agent Auto-Reply","channel":"whatsapp"}]'::jsonb, true);
   END IF;
 END $$;
 
