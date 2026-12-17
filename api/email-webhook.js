@@ -12,12 +12,7 @@ module.exports = async function handler(req, res) {
     const subject = String(req.body?.subject || "(No Subject)").trim();
     const textBody = String(req.body?.body || req.body?.text || "").trim();
     const extId = String(req.body?.message_id || "").trim();
-    if (!cid || !fromEmail || !textBody) return res.status(400).json({ ok: false, error: "company_id (or channel_id), from, and body are required." });
-
-    await sbPost("nexora_webhook_logs", {
-      company_id: cid, source: "email", event_type: "email.inbound", status: "ok",
-      payload: { from: fromEmail, subject, preview: textBody.slice(0, 120) }
-    });
+    if (!cid || !fromEmail || !textBody) return res.status(400).json({ ok: false, error: "company_id, from, and body are required." });
 
     let lead = (await sbGet(`nexora_leads?company_id=eq.${cid}&email=ilike.${encodeURIComponent(fromEmail)}&limit=1`))[0] || null;
     if (!lead) {
@@ -32,10 +27,9 @@ module.exports = async function handler(req, res) {
       await sbPost("nexora_messages", {
         company_id: cid, lead_id: lead.id, channel: "email",
         channel_id: ch?.id || null, channel_label: ch?.label || "Email",
-        direction: "inbound", recipient: fromEmail, subject, thread_id: subject.replace(/^re:\s*/i, "").toLowerCase(),
-        body: textBody, status: "received", external_id: extId
+        direction: "inbound", recipient: fromEmail, subject, body: textBody, status: "received", external_id: extId
       });
-      await createNotification(cid, { icon: "fa-envelope", color: "#ea4335", text: `<b>${fromName}</b> (${ch?.label || "Email"}): ${subject}` });
+      await createNotification(cid, { icon: "fa-envelope", color: "#ea4335", text: `<b>${fromName}</b>: ${subject}` });
       const wfs = await sbGet(`nexora_workflows?company_id=eq.${cid}&trigger_type=eq.on_message&active=eq.true`);
       for (const wf of wfs) {
         const run = await sbPost("nexora_workflow_runs", {

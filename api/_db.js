@@ -129,7 +129,6 @@ async function sendWhatsAppMessage({ companyId, channelId, to, remoteJid = null,
   const cleanTo = String(to || "").replace(/[^0-9]/g, "");
   const target = isLid ? String(remoteJid) : cleanTo;
   if (!target) return { ok: false, status: 400, error: "Valid phone number or @lid required." };
-
   const ch = await resolveWhatsAppChannel(companyId, channelId);
   if (!ch) return { ok: false, status: 400, error: "No WhatsApp account configured in Settings." };
 
@@ -149,28 +148,18 @@ async function sendWhatsAppMessage({ companyId, channelId, to, remoteJid = null,
       body: JSON.stringify({ number: target, text: String(message || "") })
     });
     const data = await r.json().catch(() => ({}));
-    if (!r.ok) {
-      return { ok: false, status: r.status, error: data?.message || data?.error || "Evolution API error", details: data };
-    }
+    if (!r.ok) return { ok: false, status: r.status, error: data?.message || data?.error || "Evolution API error", details: data };
     return { ok: true, status: 200, provider: "evolution_api", channel_id: ch.id, channel_label: ch.label, data };
   }
 
   const phoneId = String(cfg.wp_phone_id || "").trim();
   const token = String(cfg.wp_access_token || "").trim();
   const ver = String(cfg.wp_api_version || "v26.0").trim();
-  if (!phoneId || !token) {
-    return { ok: false, status: 400, error: "Meta WhatsApp Phone ID or Access Token missing." };
-  }
+  if (!phoneId || !token) return { ok: false, status: 400, error: "Meta WhatsApp Phone ID or Access Token missing." };
   const r = await fetch(`https://graph.facebook.com/${encodeURIComponent(ver)}/${encodeURIComponent(phoneId)}/messages`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      messaging_product: "whatsapp",
-      recipient_type: "individual",
-      to: cleanTo,
-      type: "text",
-      text: { preview_url: true, body: String(message || "") }
-    })
+    body: JSON.stringify({ messaging_product: "whatsapp", recipient_type: "individual", to: cleanTo, type: "text", text: { preview_url: true, body: String(message || "") } })
   });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) return { ok: false, status: r.status, error: data?.error?.message || "Meta API error" };
@@ -180,33 +169,18 @@ async function sendWhatsAppMessage({ companyId, channelId, to, remoteJid = null,
 async function sendEmailMessage({ companyId, channelId, to, subject, body }) {
   if (!to || !body) return { ok: false, status: 400, error: "Recipient email and body required." };
   const ch = await resolveEmailChannel(companyId, channelId);
-  if (!ch) return { ok: false, status: 400, error: "No Email account configured in Settings -> Mail Settings." };
-
+  if (!ch) return { ok: false, status: 400, error: "No Email account configured in Settings." };
   const cfg = ch.config || {};
   const provider = String(ch.provider || "gmail_smtp").trim();
   const fromName = String(cfg.mail_from_name || "NexusCRM").trim();
-
   if (provider === "webhook" && cfg.mail_webhook_url) {
-    const r = await fetch(cfg.mail_webhook_url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ to, subject: subject || "NexusCRM", body, fromName })
-    });
+    const r = await fetch(cfg.mail_webhook_url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to, subject: subject || "NexusCRM", body, fromName }) });
     return { ok: r.ok, status: r.ok ? 200 : 502, channel_id: ch.id, channel_label: ch.label, error: r.ok ? null : "Mail webhook error" };
   }
-
-  const user = String(cfg.gmail_user || "").trim();
-  const pass = String(cfg.gmail_app_password || "").trim();
-  if (!user || !pass) {
-    return { ok: false, status: 400, error: "Gmail address or App Password missing." };
-  }
+  const user = String(cfg.gmail_user || "").trim(), pass = String(cfg.gmail_app_password || "").trim();
+  if (!user || !pass) return { ok: false, status: 400, error: "Gmail address or App Password missing." };
   const transporter = nodemailer.createTransport({ service: "gmail", auth: { user, pass } });
-  const info = await transporter.sendMail({
-    from: fromName ? `"${fromName}" <${user}>` : user,
-    to,
-    subject: subject || "NexusCRM Update",
-    text: body
-  });
+  const info = await transporter.sendMail({ from: fromName ? `"${fromName}" <${user}>` : user, to, subject: subject || "NexusCRM Update", text: body });
   return { ok: true, status: 200, messageId: info.messageId, channel_id: ch.id, channel_label: ch.label };
 }
 
@@ -215,63 +189,37 @@ async function generateAiReply({ companyId, channel = "whatsapp", lead = {}, inq
   const provider = String(s?.ai_provider || "gemini").trim();
   const apiKey = String(s?.ai_api_key || "").trim();
   const model = String(s?.ai_model || (provider === "openai" ? "gpt-4o-mini" : "gemini-3.5-flash-lite")).trim();
-  if (!apiKey) {
-    return { ok: false, status: 400, error: "AI API Key not set in Settings -> AI & Knowledge Base." };
-  }
+  if (!apiKey) return { ok: false, status: 400, error: "AI API Key not set in Settings." };
 
-  // Pull last 6 messages for multi-turn memory (prevents repetitive greetings)
   let historyText = "";
-  const filterKey = lead?.id
-    ? `lead_id=eq.${encodeURIComponent(lead.id)}`
-    : inquiryId
-    ? `inquiry_id=eq.${encodeURIComponent(inquiryId)}`
-    : null;
+  const filterKey = lead?.id ? `lead_id=eq.${encodeURIComponent(lead.id)}` : inquiryId ? `inquiry_id=eq.${encodeURIComponent(inquiryId)}` : null;
   if (filterKey) {
     const recent = await sbGet(`nexora_messages?${filterKey}&order=created_at.desc&limit=6`);
-    historyText = recent
-      .reverse()
-      .map((m) => `${m.direction === "inbound" ? "Customer" : "Assistant"}: ${m.body}`)
-      .join("\n");
+    historyText = recent.reverse().map((m) => `${m.direction === "inbound" ? "Customer" : "Assistant"}: ${m.body}`).join("\n");
   }
 
-  const needsHandover = ["human", "agent", "manager", "discount", "complaint", "refund", "angry"].some((k) =>
-    String(customerMessage || "").toLowerCase().includes(k)
-  );
-  const sys = `You are the AI CRM Assistant for ${s?.ai_business_name || "NexusCRM"}.
-Channel: ${channel.toUpperCase()}. Tone: ${s?.ai_tone || "Helpful, natural, and concise"}.
+  const needsHandover = ["human", "agent", "manager", "discount", "complaint", "refund", "angry"].some((k) => String(customerMessage || "").toLowerCase().includes(k));
+  const sys = `You are the AI CRM Assistant for ${s?.ai_business_name || "NexusCRM"}. Channel: ${channel.toUpperCase()}. Tone: ${s?.ai_tone || "Helpful and concise"}.
 Knowledge Base: ${s?.ai_knowledge_base || ""}
 Variables: ${JSON.stringify(dynamicVars)}
-Contact: ${lead.name || "Customer"}, Product: ${lead.product_name || "General"}, Custom: ${JSON.stringify(lead.custom_fields || {})}.
+Lead: ${lead.name || "Customer"}, Product: ${lead.product_name || "General"}.
 STRICT RULES:
-1. Answer the customer's exact latest question directly using the Knowledge Base.
-2. Never repeat previous greetings or generic "Just checking in" messages.
-3. Keep WhatsApp replies under 60 words in plain text (no HTML <br> tags).`;
+1. Directly answer the customer's latest question using the Knowledge Base.
+2. Do NOT repeat previous greetings or generic "Just checking in" messages.
+3. Keep WhatsApp replies short (1-3 sentences, plain text).`;
 
-  const usr = [
-    historyText ? `Recent chat history:\n${historyText}` : "",
-    customerMessage
-      ? `Customer's latest message: "${customerMessage}". Reply directly to this.`
-      : `Write a short, personalized ${channel} follow-up for ${lead.name || "this contact"}.`
-  ].filter(Boolean).join("\n\n");
+  const usr = [historyText ? `Recent chat history:\n${historyText}` : "", customerMessage ? `Customer wrote: "${customerMessage}". Reply directly.` : `Write a personalized ${channel} follow-up for ${lead.name || "this lead"}.`].filter(Boolean).join("\n\n");
 
   if (provider === "openai") {
-    const r = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model, messages: [{ role: "system", content: sys }, { role: "user", content: usr }], temperature: 0.4 })
-    });
+    const r = await fetch("https://api.openai.com/v1/chat/completions", { method: "POST", headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" }, body: JSON.stringify({ model, messages: [{ role: "system", content: sys }, { role: "user", content: usr }], temperature: 0.4 }) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) return { ok: false, status: r.status, error: d?.error?.message || "OpenAI error" };
     return { ok: true, status: 200, reply: d.choices?.[0]?.message?.content?.trim() || "", needsHandover };
   }
 
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: sys }] },
-      contents: [{ role: "user", parts: [{ text: usr }] }]
-    })
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ systemInstruction: { parts: [{ text: sys }] }, contents: [{ role: "user", parts: [{ text: usr }] }] })
   });
   const d = await r.json().catch(() => ({}));
   if (!r.ok) return { ok: false, status: r.status, error: d?.error?.message || "Gemini error" };
