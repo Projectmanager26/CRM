@@ -59,7 +59,8 @@ module.exports = async function handler(req, res) {
                 await sbPost("nexora_messages", {
                   company_id: companyId, lead_id: lead.id, channel: "email",
                   channel_id: ch.id, channel_label: ch.label, direction: "inbound",
-                  recipient: fromEmail, subject, body: textBody, status: "received", external_id: extId
+                  recipient: fromEmail, subject, thread_id: subject.replace(/^re:\s*/i, "").toLowerCase(),
+                  body: textBody, status: "received", external_id: extId
                 });
                 await createNotification(companyId, { icon: "fa-envelope", color: "#ea4335", text: `<b>${fromName}</b> (${ch.label}): ${subject}` });
                 totalSynced++;

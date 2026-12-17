@@ -3,7 +3,7 @@ const nodemailer = require("nodemailer");
 function getSupabaseEnv() {
   return {
     supaUrl: (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim(),
-    supaKey: (process.env.SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || "").trim()
+    supaKey: (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || "").trim()
   };
 }
 
@@ -124,11 +124,14 @@ async function resolveEmailChannel(companyId, channelId) {
   };
 }
 
-async function sendWhatsAppMessage({ companyId, channelId, to, message }) {
+async function sendWhatsAppMessage({ companyId, channelId, to, remoteJid = null, message }) {
+  const isLid = remoteJid && String(remoteJid).includes("@lid");
   const cleanTo = String(to || "").replace(/[^0-9]/g, "");
-  if (!cleanTo) return { ok: false, status: 400, error: "Valid phone number with country code required." };
+  const target = isLid ? String(remoteJid) : cleanTo;
+  if (!target) return { ok: false, status: 400, error: "Valid phone number or @lid required." };
+
   const ch = await resolveWhatsAppChannel(companyId, channelId);
-  if (!ch) return { ok: false, status: 400, error: "No WhatsApp account configured in Settings -> WhatsApp Accounts." };
+  if (!ch) return { ok: false, status: 400, error: "No WhatsApp account configured in Settings." };
 
   const cfg = ch.config || {};
   const provider = String(ch.provider || "meta_cloud").trim();
@@ -143,7 +146,7 @@ async function sendWhatsAppMessage({ companyId, channelId, to, message }) {
     const r = await fetch(`${evoUrl}/message/sendText/${encodeURIComponent(instance)}`, {
       method: "POST",
       headers: { apikey: evoKey, "Content-Type": "application/json" },
-      body: JSON.stringify({ number: cleanTo, text: String(message || "") })
+      body: JSON.stringify({ number: target, text: String(message || "") })
     });
     const data = await r.json().catch(() => ({}));
     if (!r.ok) {
@@ -177,7 +180,7 @@ async function sendWhatsAppMessage({ companyId, channelId, to, message }) {
 async function sendEmailMessage({ companyId, channelId, to, subject, body }) {
   if (!to || !body) return { ok: false, status: 400, error: "Recipient email and body required." };
   const ch = await resolveEmailChannel(companyId, channelId);
-  if (!ch) return { ok: false, status: 400, error: "No Email account configured in Settings -> Email Accounts." };
+  if (!ch) return { ok: false, status: 400, error: "No Email account configured in Settings -> Mail Settings." };
 
   const cfg = ch.config || {};
   const provider = String(ch.provider || "gmail_smtp").trim();
@@ -207,21 +210,49 @@ async function sendEmailMessage({ companyId, channelId, to, subject, body }) {
   return { ok: true, status: 200, messageId: info.messageId, channel_id: ch.id, channel_label: ch.label };
 }
 
-async function generateAiReply({ companyId, channel = "whatsapp", lead = {}, customerMessage = "", dynamicVars = {} }) {
+async function generateAiReply({ companyId, channel = "whatsapp", lead = {}, inquiryId = null, customerMessage = "", dynamicVars = {} }) {
   const s = await fetchCompanySettings(companyId);
   const provider = String(s?.ai_provider || "gemini").trim();
   const apiKey = String(s?.ai_api_key || "").trim();
-  const model = String(s?.ai_model || (provider === "openai" ? "gpt-4o-mini" : "gemini-4-hydrogen")).trim();
+  const model = String(s?.ai_model || (provider === "openai" ? "gpt-4o-mini" : "gemini-3.5-flash-lite")).trim();
   if (!apiKey) {
     return { ok: false, status: 400, error: "AI API Key not set in Settings -> AI & Knowledge Base." };
   }
+
+  // Pull last 6 messages for multi-turn memory (prevents repetitive greetings)
+  let historyText = "";
+  const filterKey = lead?.id
+    ? `lead_id=eq.${encodeURIComponent(lead.id)}`
+    : inquiryId
+    ? `inquiry_id=eq.${encodeURIComponent(inquiryId)}`
+    : null;
+  if (filterKey) {
+    const recent = await sbGet(`nexora_messages?${filterKey}&order=created_at.desc&limit=6`);
+    historyText = recent
+      .reverse()
+      .map((m) => `${m.direction === "inbound" ? "Customer" : "Assistant"}: ${m.body}`)
+      .join("\n");
+  }
+
   const needsHandover = ["human", "agent", "manager", "discount", "complaint", "refund", "angry"].some((k) =>
     String(customerMessage || "").toLowerCase().includes(k)
   );
-  const sys = `You are the AI CRM Assistant for ${s?.ai_business_name || "NexusCRM"}. Channel: ${channel.toUpperCase()}. Tone: ${s?.ai_tone || "Helpful and concise"}.\nKnowledge Base: ${s?.ai_knowledge_base || ""}\nVariables: ${JSON.stringify(dynamicVars)}\nLead: ${lead.name || "Customer"}, Product: ${lead.product_name || "General"}, Custom: ${JSON.stringify(lead.custom_fields || {})}. Keep WhatsApp replies under 60 words.`;
-  const usr = customerMessage
-    ? `Customer wrote: "${customerMessage}". Write the best reply.`
-    : `Write a personalized ${channel} follow-up for ${lead.name || "this lead"}.`;
+  const sys = `You are the AI CRM Assistant for ${s?.ai_business_name || "NexusCRM"}.
+Channel: ${channel.toUpperCase()}. Tone: ${s?.ai_tone || "Helpful, natural, and concise"}.
+Knowledge Base: ${s?.ai_knowledge_base || ""}
+Variables: ${JSON.stringify(dynamicVars)}
+Contact: ${lead.name || "Customer"}, Product: ${lead.product_name || "General"}, Custom: ${JSON.stringify(lead.custom_fields || {})}.
+STRICT RULES:
+1. Answer the customer's exact latest question directly using the Knowledge Base.
+2. Never repeat previous greetings or generic "Just checking in" messages.
+3. Keep WhatsApp replies under 60 words in plain text (no HTML <br> tags).`;
+
+  const usr = [
+    historyText ? `Recent chat history:\n${historyText}` : "",
+    customerMessage
+      ? `Customer's latest message: "${customerMessage}". Reply directly to this.`
+      : `Write a short, personalized ${channel} follow-up for ${lead.name || "this contact"}.`
+  ].filter(Boolean).join("\n\n");
 
   if (provider === "openai") {
     const r = await fetch("https://api.openai.com/v1/chat/completions", {

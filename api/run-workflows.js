@@ -36,7 +36,7 @@ async function resolveServerAssignment(companyId, lead, settings) {
   return { assigned_type: "employee", assigned_user_id: users[idx].id, assigned_name: users[idx].name, ai_mode: "hybrid" };
 }
 
-async function executeDueWorkflows({ runId = null, incomingChannelId = null, incomingText = "" } = {}) {
+async function executeDueWorkflows({ runId = null, incomingChannelId = null, incomingText = "", incomingRemoteJid = null } = {}) {
   const { supaUrl, supaKey } = getSupabaseEnv();
   if (!supaUrl || !supaKey) return 0;
 
@@ -65,11 +65,13 @@ async function executeDueWorkflows({ runId = null, incomingChannelId = null, inc
 
       let latestInbound = incomingText;
       let latestChannelId = incomingChannelId;
+      let latestRemoteJid = incomingRemoteJid || lead.remote_jid || null;
       if (!latestInbound && lead.id) {
         const recent = await sbGet(`nexora_messages?lead_id=eq.${lead.id}&direction=eq.inbound&order=created_at.desc&limit=1`);
         if (recent[0]) {
           latestInbound = recent[0].body || "";
           if (!latestChannelId) latestChannelId = recent[0].channel_id || null;
+          if (!latestRemoteJid) latestRemoteJid = recent[0].remote_jid || null;
         }
       }
 
@@ -87,18 +89,20 @@ async function executeDueWorkflows({ runId = null, incomingChannelId = null, inc
           await sbPatch(`nexora_leads?id=eq.${lead.id}`, a);
           lead.assigned_name = a.assigned_name;
           logs.push(`Assigned to ${a.assigned_name}`);
-        } else if (step.type === "whatsapp" && lead.phone) {
+        } else if (step.type === "whatsapp" && (lead.phone || latestRemoteJid)) {
           const msg = resolveVars(step.message, lead, settings);
           const out = await sendWhatsAppMessage({
             companyId: run.company_id,
             channelId: step.channel_id || latestChannelId || null,
             to: lead.phone,
+            remoteJid: latestRemoteJid,
             message: msg
           });
           await sbPost("nexora_messages", {
             company_id: run.company_id, lead_id: lead.id || null, channel: "whatsapp",
             channel_id: out.channel_id || null, channel_label: out.channel_label || "",
-            direction: "outbound", recipient: lead.phone, body: msg, status: out.ok ? "sent" : "failed"
+            direction: "outbound", recipient: lead.phone || "", remote_jid: latestRemoteJid,
+            body: msg, status: out.ok ? "sent" : "failed"
           });
           logs.push(out.ok ? `Sent WhatsApp: ${msg.slice(0, 50)}` : `WhatsApp error: ${out.error}`);
         } else if (step.type === "email" && lead.email) {
@@ -114,7 +118,9 @@ async function executeDueWorkflows({ runId = null, incomingChannelId = null, inc
           await sbPost("nexora_messages", {
             company_id: run.company_id, lead_id: lead.id || null, channel: "email",
             channel_id: out.channel_id || null, channel_label: out.channel_label || "",
-            direction: "outbound", recipient: lead.email, subject: subj, body: msg, status: out.ok ? "sent" : "failed"
+            direction: "outbound", recipient: lead.email, subject: subj,
+            thread_id: subj.replace(/^re:\s*/i, "").toLowerCase(),
+            body: msg, status: out.ok ? "sent" : "failed"
           });
           logs.push(out.ok ? `Sent Email to ${lead.email}` : `Email error: ${out.error}`);
         } else if (step.type === "ai_reply" && lead.id) {
@@ -129,16 +135,22 @@ async function executeDueWorkflows({ runId = null, incomingChannelId = null, inc
             });
             if (ai.ok && ai.reply) {
               let sendOut = { ok: false, channel_id: null, channel_label: "" };
-              if (chType === "whatsapp" && lead.phone) {
-                sendOut = await sendWhatsAppMessage({ companyId: run.company_id, channelId: step.channel_id || latestChannelId || null, to: lead.phone, message: ai.reply });
+              if (chType === "whatsapp" && (lead.phone || latestRemoteJid)) {
+                sendOut = await sendWhatsAppMessage({
+                  companyId: run.company_id, channelId: step.channel_id || latestChannelId || null,
+                  to: lead.phone, remoteJid: latestRemoteJid, message: ai.reply
+                });
               } else if (chType === "email" && lead.email) {
-                sendOut = await sendEmailMessage({ companyId: run.company_id, channelId: step.channel_id || latestChannelId || null, to: lead.email, subject: `Re: ${lead.name || "Your inquiry"}`, body: ai.reply });
+                sendOut = await sendEmailMessage({
+                  companyId: run.company_id, channelId: step.channel_id || latestChannelId || null,
+                  to: lead.email, subject: `Re: ${lead.name || "Your inquiry"}`, body: ai.reply
+                });
               }
               await sbPost("nexora_messages", {
                 company_id: run.company_id, lead_id: lead.id, channel: chType,
                 channel_id: sendOut.channel_id || null, channel_label: sendOut.channel_label || "",
                 direction: "outbound", recipient: chType === "whatsapp" ? (lead.phone || "") : (lead.email || ""),
-                body: ai.reply, status: sendOut.ok ? "sent" : "logged", is_ai: true
+                remote_jid: latestRemoteJid, body: ai.reply, status: sendOut.ok ? "sent" : "logged", is_ai: true
               });
               logs.push(`AI Reply (${chType}) ${sendOut.ok ? "sent" : "logged"}`);
             } else {
