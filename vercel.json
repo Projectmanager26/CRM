@@ -7,46 +7,31 @@
     {
       "source": "/(.*)",
       "headers": [
-        {
-          "key": "X-Content-Type-Options",
-          "value": "nosniff"
-        }
+        { "key": "X-Content-Type-Options", "value": "nosniff" }
       ]
     },
     {
       "source": "/form.html",
       "headers": [
-        {
-          "key": "X-Frame-Options",
-          "value": "ALLOWALL"
-        }
+        { "key": "X-Frame-Options", "value": "ALLOWALL" }
       ]
     },
     {
       "source": "/form",
       "headers": [
-        {
-          "key": "X-Frame-Options",
-          "value": "ALLOWALL"
-        }
+        { "key": "X-Frame-Options", "value": "ALLOWALL" }
       ]
     },
     {
       "source": "/feedback.html",
       "headers": [
-        {
-          "key": "X-Frame-Options",
-          "value": "ALLOWALL"
-        }
+        { "key": "X-Frame-Options", "value": "ALLOWALL" }
       ]
     },
     {
       "source": "/feedback",
       "headers": [
-        {
-          "key": "X-Frame-Options",
-          "value": "ALLOWALL"
-        }
+        { "key": "X-Frame-Options", "value": "ALLOWALL" }
       ]
     }
   ]

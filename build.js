@@ -13,10 +13,10 @@ if (fs.existsSync(envPath)) {
 }
 const config = {
   APP_NAME: "NexusCRM",
-  VERSION: "5.2.0",
+  VERSION: "6.0.0",
   CURRENCY_SYMBOL: process.env.CURRENCY_SYMBOL || "₹",
   SUPABASE_URL: (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim(),
   SUPABASE_ANON_KEY: (process.env.SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || "").trim()
 };
 fs.writeFileSync(path.join(__dirname, "public", "js", "config.js"), `window.NEXORA_CONFIG = ${JSON.stringify(config, null, 2)};\n`, "utf8");
-console.log(config.SUPABASE_URL ? "[NexusCRM V5.2] Supabase Env injected." : "[NexusCRM V5.2] Demo Mode.");
+console.log(config.SUPABASE_URL ? "[NexusCRM V6.0] Supabase Env injected." : "[NexusCRM V6.0] Demo Mode.");

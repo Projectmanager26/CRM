@@ -1,11 +1,12 @@
 {
-  "name": "nexus-crm-v5",
-  "version": "5.2.0",
+  "name": "nexus-crm-v6",
+  "version": "6.0.0",
   "private": true,
   "scripts": {
     "build": "node build.js"
   },
   "dependencies": {
+    "imapflow": "^1.0.171",
     "nodemailer": "^6.9.16"
   }
 }

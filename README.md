@@ -1,17 +1,27 @@
-# NexusCRM V5.1 — Flat-Root Publish-Ready Package
+# NexusCRM V6.0 — Multi-Account Omnichannel & Full Advanced Suite
 
-## Problems Solved in V5.1
-1. **Vercel Hobby Deploy Fixed:** Removed the hourly `crons` block from `vercel.json` so Vercel Free/Hobby builds succeed cleanly every time.
-2. **Flat-Root ZIP (No Nested Subfolder):** Extract directly into your Git repo root so `package.json`, `vercel.json`, `build.js`, `public/`, `api/`, and `supabase/` overwrite old files immediately.
-3. **Pipeline Creation Bug Fixed:** Guaranteed valid UUID workspace initialization + `try/catch` error reporting on every DB action (no more silent failures).
-4. **Light Mode Default + 1-Click Dark Mode Toggle:** Clean, crisp Light Mode by default with a clear **Dark Mode / Light Mode** button in the top bar.
-5. **All Features Working:** Multiple Pipelines, Dynamic Lead DB, Multiple Product Form Builders, Settings Hub, Unified Inbox, and n8n-Style Visual Workflow Builder with custom delays (`minutes/hours/days/weeks`).
+## What's New in V6.0
+1. **Multi-Account WhatsApp & Email (`nexora_channels`):** Connect unlimited Personal WhatsApp (Evolution API), Official Business WhatsApp (Meta Cloud API), and Gmail/SMTP/Webhook email accounts — each managed and saved independently in its own Settings tab.
+2. **True 2-Way Omnichannel Inbox:** Receive and reply to both WhatsApp messages and Gmail emails (via built-in Gmail IMAP sync + optional push webhook). Replies automatically route through the exact account the customer messaged, or any account you pick.
+3. **All V5.2 Bugs Fixed:**
+   - Permanent `company_id` null-guard on Settings saves.
+   - Incoming WhatsApp & Email messages execute `on_message` workflows (including AI auto-replies) immediately without needing a Vercel cron.
+   - Server-side `api/run-workflows.js` now executes `ai_reply` (and sends the AI message!) and `assign` steps.
+   - Public `form.html` submissions trigger `new_lead` workflows automatically.
+4. **Full V6 Productivity & Analytics Suite:**
+   - **Revenue Forecast** (weighted pipeline, commit vs best-case scenarios)
+   - **Reports & Analytics** (monthly revenue chart, stage distribution, rep leaderboard)
+   - **Calendar & Meetings** (interactive monthly calendar + meeting scheduler)
+   - **Documents Vault** (contracts, proposals, invoices, NDAs)
+   - **Team Chat** (internal `#general`, `#deals`, `#support`, `#random` channels)
+   - **Notification Bell** (live alerts for incoming messages, meetings, deals)
+   - **Lead Scoring & Bulk WhatsApp Broadcast** in Lead DB
 
 ## 2-Step Deploy
-1. Run `supabase/schema_v5.sql` once in **Supabase SQL Editor**.
-2. Extract this ZIP directly into your GitHub repo root, then run:
+1. Run `supabase/schema_v6.sql` once in **Supabase SQL Editor** (safe on existing V5.2 databases — preserves all data and auto-migrates your Evolution API / Gmail credentials into `nexora_channels`).
+2. Extract this flat-root ZIP into your GitHub repo root, then run:
    ```powershell
    git add .
-   git commit -m "Deploy NexusCRM V5.1 (Light Mode, Fixed Pipelines, Hobby-Safe Vercel)"
+   git commit -m "Deploy NexusCRM V6.0"
    git push
    ```
