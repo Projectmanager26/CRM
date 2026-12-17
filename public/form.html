@@ -3,186 +3,84 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NEXORA Dynamic Inquiry Form</title>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <title>NexusCRM · Dynamic Inquiry Form</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,600;14..32,700&display=swap" rel="stylesheet">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      font-family: 'Plus Jakarta Sans', -apple-system, sans-serif;
-      background: radial-gradient(circle at 20% 20%, rgba(99, 102, 241, 0.18), transparent 45%), #070b14;
-      color: #f1f5f9;
-      min-height: 100vh;
-      display: grid;
-      place-items: center;
-      padding: 18px;
-    }
-    .card {
-      width: 100%;
-      max-width: 500px;
-      background: rgba(17, 24, 39, 0.92);
-      border: 1px solid rgba(148, 163, 184, 0.2);
-      border-radius: 18px;
-      padding: 28px;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
-    }
-    .badge { display: inline-block; font-size: 11px; font-weight: 800; padding: 4px 10px; border-radius: 99px; background: rgba(99, 102, 241, 0.18); color: #a5b4fc; margin-bottom: 10px; }
-    h1 { font-size: 21px; font-weight: 800; margin-bottom: 6px; }
-    p { font-size: 13px; color: #94a3b8; margin-bottom: 20px; }
-    .field { margin-bottom: 14px; }
-    label { display: block; font-size: 12px; font-weight: 700; color: #cbd5e1; margin-bottom: 5px; }
-    input, select, textarea {
-      width: 100%;
-      padding: 10px 12px;
-      border-radius: 9px;
-      border: 1px solid rgba(148, 163, 184, 0.25);
-      background: #0b1120;
-      color: #f8fafc;
-      font-family: inherit;
-      font-size: 13.5px;
-      outline: none;
-    }
-    input:focus, select:focus, textarea:focus { border-color: #6366f1; box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.25); }
-    button {
-      width: 100%;
-      padding: 12px;
-      border: none;
-      border-radius: 10px;
-      background: #6366f1;
-      color: #fff;
-      font-weight: 800;
-      font-size: 14px;
-      cursor: pointer;
-      margin-top: 6px;
-    }
-    button:disabled { opacity: 0.6; cursor: not-allowed; }
-    .status { margin-top: 14px; padding: 11px 13px; border-radius: 10px; font-size: 13px; font-weight: 600; display: none; }
-    .status.ok { display: block; background: rgba(16, 185, 129, 0.18); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.35); }
-    .status.err { display: block; background: rgba(239, 68, 68, 0.18); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.35); }
+    *{margin:0;padding:0;box-sizing:border-box}
+    body{font-family:'Inter',sans-serif;background:#070b14;color:#e2e8f0;min-height:100vh;display:grid;place-items:center;padding:18px}
+    .card{width:100%;max-width:480px;background:#0d1320;border:1px solid rgba(255,255,255,.07);border-radius:24px;padding:28px;box-shadow:0 30px 70px -25px #000}
+    .badge{display:inline-block;padding:4px 10px;border-radius:20px;font-size:11px;font-weight:700;background:rgba(99,102,241,.18);color:#a5b4fc;margin-bottom:10px}
+    h1{font-size:21px;font-weight:700;margin-bottom:6px}
+    p{font-size:13px;color:#64748b;margin-bottom:18px}
+    label{display:block;font-size:12px;color:#94a3b8;font-weight:600;margin:12px 0 6px}
+    input,select,textarea{width:100%;padding:10px 13px;border-radius:11px;border:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.03);color:#e2e8f0;font-size:13px;font-family:inherit;outline:none}
+    input:focus,select:focus,textarea:focus{border-color:#6366f1;box-shadow:0 0 0 3px #6366f133}
+    button{width:100%;margin-top:18px;padding:11px;border:none;border-radius:11px;background:linear-gradient(135deg,#6366f1,#a855f7);color:#fff;font-size:14px;font-weight:700;cursor:pointer}
+    .status{margin-top:14px;padding:10px 12px;border-radius:10px;font-size:13px;display:none}
+    .status.ok{display:block;background:#34d39922;color:#34d399}
+    .status.err{display:block;background:#ef444422;color:#f87171}
   </style>
 </head>
 <body>
   <div class="card">
-    <span class="badge" id="formBadge">NEXORA FORM</span>
-    <h1 id="formTitle">Loading Form...</h1>
+    <span class="badge">NexusCRM Inquiry</span>
+    <h1 id="formTitle">Loading Form…</h1>
     <p id="formDesc"></p>
-
     <form id="dynamicPublicForm">
-      <div class="field">
-        <label>Full Name *</label>
-        <input type="text" id="coreName" required placeholder="Enter your full name" />
-      </div>
-      <div class="field">
-        <label>Phone / WhatsApp *</label>
-        <input type="tel" id="corePhone" required placeholder="+91 98765 43210" />
-      </div>
-      <div class="field">
-        <label>Email Address</label>
-        <input type="email" id="coreEmail" placeholder="you@company.com" />
-      </div>
-      <div class="field">
-        <label>Estimated Budget / Deal Value (₹)</label>
-        <input type="number" id="coreValue" min="0" placeholder="Optional" />
-      </div>
-
-      <!-- Dynamic Form Builder Fields Render Here -->
+      <label>Full Name *</label><input id="coreName" required placeholder="Your full name">
+      <label>Phone / WhatsApp *</label><input id="corePhone" type="tel" required placeholder="+91 98765 43210">
+      <label>Email</label><input id="coreEmail" type="email" placeholder="you@company.com">
+      <label>Estimated Budget (₹)</label><input id="coreValue" type="number" min="0" placeholder="Optional">
       <div id="customFieldsWrap"></div>
-
       <button type="submit" id="submitBtn">Submit</button>
       <div class="status" id="statusMsg"></div>
     </form>
   </div>
-
   <script src="js/config.js"></script>
   <script src="js/db.js"></script>
   <script>
-    (async function () {
+    (async function(){
       window.NexoraDB.init();
       const params = new URLSearchParams(window.location.search);
-      const formId = params.get("form_id") || params.get("id");
-      const utmSource = params.get("utm_source") || params.get("source");
-
-      const formDef = await window.NexoraDB.fetchFormById(formId);
-      if (!formDef) {
-        document.getElementById("formTitle").textContent = "Form Not Found";
-        document.getElementById("formDesc").textContent = "Please check the form link or create a form in NEXORA CRM.";
-        document.getElementById("dynamicPublicForm").style.display = "none";
-        return;
-      }
-
+      const formDef = await window.NexoraDB.fetchFormById(params.get("form_id") || params.get("id"));
+      if(!formDef){ document.getElementById("formTitle").textContent="Form Not Found"; document.getElementById("dynamicPublicForm").style.display="none"; return; }
       document.getElementById("formTitle").textContent = formDef.name;
       document.getElementById("formDesc").textContent = formDef.description || "";
       document.getElementById("submitBtn").textContent = formDef.submit_label || "Submit Inquiry";
-      document.getElementById("submitBtn").style.background = formDef.accent_color || "#6366f1";
-
       const wrap = document.getElementById("customFieldsWrap");
-      const fields = Array.isArray(formDef.fields) ? formDef.fields : [];
-      wrap.innerHTML = fields.map((f) => {
-        const req = f.required ? "required" : "";
-        const ph = f.placeholder || "";
-        let inputHtml = "";
-        if (f.type === "select") {
-          const opts = String(f.options || "").split(",").map((o) => o.trim()).filter(Boolean);
-          inputHtml = `<select data-custom-key="${f.key}" ${req}><option value="">${ph || "Select an option"}</option>${opts.map((o) => `<option value="${o}">${o}</option>`).join("")}</select>`;
-        } else if (f.type === "textarea") {
-          inputHtml = `<textarea data-custom-key="${f.key}" rows="3" placeholder="${ph}" ${req}></textarea>`;
-        } else if (f.type === "checkbox") {
-          inputHtml = `<label style="display:flex;align-items:center;gap:8px;"><input type="checkbox" style="width:auto;" data-custom-key="${f.key}" ${req} /> ${ph || f.label}</label>`;
-        } else {
-          inputHtml = `<input type="${f.type || "text"}" data-custom-key="${f.key}" placeholder="${ph}" ${req} />`;
+      wrap.innerHTML = (formDef.fields||[]).map(f=>{
+        const req = f.required ? "required" : "", ph = f.placeholder || "";
+        let inp = `<input type="${f.type||'text'}" data-ck="${f.key}" placeholder="${ph}" ${req}>`;
+        if(f.type==='select'){
+          const opts = String(f.options||"").split(",").map(o=>o.trim()).filter(Boolean);
+          inp = `<select data-ck="${f.key}" ${req}><option value="">${ph||'Select…'}</option>${opts.map(o=>`<option value="${o}">${o}</option>`).join("")}</select>`;
+        } else if(f.type==='textarea'){
+          inp = `<textarea data-ck="${f.key}" rows="3" placeholder="${ph}" ${req}></textarea>`;
         }
-        return `<div class="field"><label>${f.label}${f.required ? " *" : ""}</label>${inputHtml}</div>`;
+        return `<label>${f.label}${f.required?' *':''}</label>${inp}`;
       }).join("");
 
-      document.getElementById("dynamicPublicForm").addEventListener("submit", async (e) => {
+      document.getElementById("dynamicPublicForm").onsubmit = async (e) => {
         e.preventDefault();
-        const btn = document.getElementById("submitBtn");
-        const st = document.getElementById("statusMsg");
-        btn.disabled = true;
-        st.className = "status";
-
+        const btn = document.getElementById("submitBtn"), st = document.getElementById("statusMsg");
+        btn.disabled = true; st.className = "status";
         try {
-          const customData = {};
-          wrap.querySelectorAll("[data-custom-key]").forEach((el) => {
-            customData[el.dataset.customKey] = el.type === "checkbox" ? (el.checked ? "Yes" : "No") : el.value;
-          });
-
+          const cf = {}; wrap.querySelectorAll("[data-ck]").forEach(el => { cf[el.dataset.ck] = el.value; });
           const stages = await window.NexoraDB.fetchStages(formDef.company_id);
-          const pipeStages = stages.filter((s) => s.pipeline_id === formDef.pipeline_id);
-          const firstStage = pipeStages[0] || stages[0];
-
+          const first = stages.find(s => s.pipeline_id === formDef.pipeline_id) || stages[0];
           const { lead, rule_name } = await window.NexoraDB.createLead(formDef.company_id, {
-            product_id: formDef.product_id,
-            pipeline_id: formDef.pipeline_id || firstStage?.pipeline_id || null,
-            stage_id: firstStage?.id || null,
-            form_id: formDef.id,
-            name: document.getElementById("coreName").value,
-            phone: document.getElementById("corePhone").value,
-            email: document.getElementById("coreEmail").value,
-            deal_value: Number(document.getElementById("coreValue").value || 0),
-            source: utmSource || formDef.name,
-            assigned_type: "auto",
-            custom_fields: customData
+            product_id: formDef.product_id, pipeline_id: formDef.pipeline_id || first?.pipeline_id || null,
+            stage_id: first?.id || null, form_id: formDef.id,
+            name: document.getElementById("coreName").value, phone: document.getElementById("corePhone").value,
+            email: document.getElementById("coreEmail").value, deal_value: Number(document.getElementById("coreValue").value||0),
+            source: params.get("utm_source") || params.get("source") || formDef.name, assigned_type: "auto", custom_fields: cf
           }, true);
-
-          await window.NexoraDB.addActivity(
-            formDef.company_id,
-            lead.id,
-            "note",
-            `Submitted "${formDef.name}". Auto-assigned to ${lead.assigned_name}${rule_name ? " (" + rule_name + ")" : ""}.`,
-            "Form Capture"
-          );
-
-          st.textContent = "Thank you! Your inquiry has been received and routed to our team.";
-          st.className = "status ok";
-          e.target.reset();
-        } catch (err) {
-          st.textContent = "Submission error: " + (err.message || err);
-          st.className = "status err";
-        } finally {
-          btn.disabled = false;
-        }
-      });
+          await window.NexoraDB.addActivity(formDef.company_id, lead.id, "note", `Submitted "${formDef.name}". Assigned to ${lead.assigned_name}${rule_name?' ('+rule_name+')':''}.`, "Form Capture");
+          st.textContent = "Thank you! Your inquiry has been received."; st.className = "status ok"; e.target.reset();
+        } catch(err){ st.textContent = err.message || "Error"; st.className = "status err"; }
+        finally { btn.disabled = false; }
+      };
     })();
   </script>
 </body>
