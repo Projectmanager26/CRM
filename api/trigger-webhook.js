@@ -1,12 +1,15 @@
 /**
  * Vercel Serverless Function: /api/trigger-webhook
- * Forwards CRM events (new_lead, stage_change, ticket_created) to n8n or any external webhook cleanly.
+ * Reads n8n_webhook_url dynamically from Supabase DB (workspace_settings) and dispatches CRM events.
  */
+const { fetchDbSettings } = require("./_db");
+
 module.exports = async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ ok: false, error: "Method not allowed" });
   try {
-    const { webhookUrl, event, payload } = req.body || {};
-    const target = (webhookUrl || process.env.N8N_WEBHOOK_URL || "").trim();
+    const { event, payload } = req.body || {};
+    const dbSettings = await fetchDbSettings();
+    const target = String(dbSettings?.n8n_webhook_url || "").trim();
     if (!target) return res.status(200).json({ ok: true, skipped: true });
 
     const r = await fetch(target, {

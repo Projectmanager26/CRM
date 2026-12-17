@@ -1,5 +1,5 @@
 /**
- * NEXORA CRM V2.0 — Complete Application Controller
+ * NEXORA CRM V2.1 — Complete Application Controller
  */
 (function () {
   const state = {
@@ -137,7 +137,7 @@
     fetch("/api/trigger-webhook", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ webhookUrl: url, event: eventName, payload })
+      body: JSON.stringify({ event: eventName, payload })
     }).catch(() => {});
   }
 
@@ -274,9 +274,9 @@
 
   function renderDashboardDynamicVariables() {
     const s = state.settings || {};
-    $("#dashWpStatus").textContent = s.wp_phone_id && s.wp_access_token ? "Connected (Dynamic)" : "Env / Not Set";
+    $("#dashWpStatus").textContent = s.wp_phone_id && s.wp_access_token ? "Active (DB)" : "Not Set in DB";
     $("#dashWpStatus").className = "badge " + (s.wp_phone_id && s.wp_access_token ? "badge-Medium" : "badge-Low");
-    $("#dashMailStatus").textContent = (s.gmail_user && s.gmail_app_password) || s.mail_webhook_url ? "Connected (Dynamic)" : "Env / Not Set";
+    $("#dashMailStatus").textContent = (s.gmail_user && s.gmail_app_password) || s.mail_webhook_url ? "Active (DB)" : "Not Set in DB";
     $("#dashMailStatus").className = "badge " + ((s.gmail_user && s.gmail_app_password) || s.mail_webhook_url ? "badge-Medium" : "badge-Low");
 
     const customVars = Array.isArray(s.dynamic_variables) ? s.dynamic_variables : [];
@@ -527,9 +527,7 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             to: lead.phone,
-            message: finalBody,
-            phoneId: s.wp_phone_id,
-            accessToken: s.wp_access_token
+            message: finalBody
           })
         });
         const data = await res.json();
@@ -548,12 +546,7 @@
           body: JSON.stringify({
             to: lead.email,
             subject: finalSubject || `Follow-up from ${s.ai_business_name || "NEXORA"}`,
-            body: finalBody,
-            provider: s.mail_provider,
-            gmailUser: s.gmail_user,
-            gmailPass: s.gmail_app_password,
-            fromName: s.mail_from_name,
-            webhookUrl: s.mail_webhook_url
+            body: finalBody
           })
         });
         const data = await res.json();
@@ -590,12 +583,6 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          provider: s.ai_provider || "gemini",
-          apiKey: s.ai_api_key,
-          model: s.ai_model,
-          businessName: s.ai_business_name,
-          knowledgeBase: s.ai_knowledge_base,
-          tone: s.ai_tone,
           channel: state.inboxChannel,
           lead: { ...lead, stage_name: getStageName(lead.stage_id) },
           customerMessage: lastInbound ? lastInbound.body : "",
@@ -625,6 +612,7 @@
     $("#intWpPhoneId").value = s.wp_phone_id || "";
     $("#intWpToken").value = s.wp_access_token || "";
     $("#intWpVerify").value = s.wp_verify_token || "nexora_verify_123";
+    $("#intWpVersion").value = s.wp_api_version || "v27.0";
     $("#intWpWebhookUrl").textContent = `${window.location.origin}/api/whatsapp-webhook`;
 
     $("#intMailProvider").value = s.mail_provider || "gmail_smtp";
@@ -669,7 +657,7 @@
     const s = state.settings || {};
     $("#aiProvider").value = s.ai_provider || "gemini";
     $("#aiApiKey").value = s.ai_api_key || "";
-    $("#aiModel").value = s.ai_model || "gemini-2.5-flash";
+    $("#aiModel").value = s.ai_model || "gemini-3.8-flash";
     $("#aiBusinessName").value = s.ai_business_name || "";
     $("#aiTone").value = s.ai_tone || "";
     $("#aiKnowledgeBase").value = s.ai_knowledge_base || "";
@@ -925,6 +913,7 @@
           wp_phone_id: $("#intWpPhoneId").value.trim(),
           wp_access_token: $("#intWpToken").value.trim(),
           wp_verify_token: $("#intWpVerify").value.trim(),
+          wp_api_version: $("#intWpVersion").value.trim() || "v27.0",
           mail_provider: $("#intMailProvider").value,
           gmail_user: $("#intGmailUser").value.trim(),
           gmail_app_password: $("#intGmailPass").value.trim(),

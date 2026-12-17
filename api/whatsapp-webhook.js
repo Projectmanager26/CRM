@@ -1,10 +1,13 @@
 /**
  * Vercel Serverless Function: /api/whatsapp-webhook
- * Paste https://YOUR-APP.vercel.app/api/whatsapp-webhook into Meta Developer Console -> WhatsApp -> Configuration.
- * Handles GET verification & POST incoming customer messages (logs into Supabase messages table).
+ * Reads Verify Token & n8n Webhook URL dynamically from Supabase DB (workspace_settings).
+ * Change Verify Token in the CRM Connect Panel -> takes effect immediately with zero redeploy!
  */
+const { getSupabaseEnv, fetchDbSettings } = require("./_db");
+
 module.exports = async function handler(req, res) {
-  const verifyToken = (process.env.WHATSAPP_VERIFY_TOKEN || "nexora_verify_123").trim();
+  const dbSettings = await fetchDbSettings();
+  const verifyToken = String(dbSettings?.wp_verify_token || "nexora_verify_123").trim();
 
   // 1. Meta Webhook Verification (GET)
   if (req.method === "GET") {
@@ -29,10 +32,7 @@ module.exports = async function handler(req, res) {
       const textBody = msg.text?.body || `[${msg.type} message]`;
       const contactName = change?.contacts?.[0]?.profile?.name || `WhatsApp ${fromPhone}`;
 
-      const supaUrl = (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim();
-      const supaKey = (process.env.SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || "").trim();
-      const orgId = process.env.ORG_ID || "default_org";
-
+      const { supaUrl, supaKey, orgId } = getSupabaseEnv();
       if (supaUrl && supaKey) {
         const headers = {
           apikey: supaKey,
@@ -41,13 +41,11 @@ module.exports = async function handler(req, res) {
           Prefer: "return=representation"
         };
 
-        // Find matching lead by phone suffix
         const last10 = fromPhone.slice(-10);
         const leadSearch = await fetch(`${supaUrl}/rest/v1/leads?phone=ilike.*${encodeURIComponent(last10)}*&limit=1`, { headers });
         const found = await leadSearch.json();
         let lead = Array.isArray(found) && found[0] ? found[0] : null;
 
-        // Auto-create lead if new WhatsApp contact
         if (!lead) {
           const stRes = await fetch(`${supaUrl}/rest/v1/pipeline_stages?order=position.asc&limit=1`, { headers });
           const stages = await stRes.json();
@@ -71,7 +69,6 @@ module.exports = async function handler(req, res) {
           lead = Array.isArray(created) ? created[0] : created;
         }
 
-        // Log inbound message
         if (lead && lead.id) {
           await fetch(`${supaUrl}/rest/v1/messages`, {
             method: "POST",
@@ -89,9 +86,9 @@ module.exports = async function handler(req, res) {
           });
         }
 
-        // Optional n8n forwarding
-        if (process.env.N8N_WEBHOOK_URL) {
-          fetch(process.env.N8N_WEBHOOK_URL, {
+        const n8nUrl = String(dbSettings?.n8n_webhook_url || "").trim();
+        if (n8nUrl) {
+          fetch(n8nUrl, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ event: "whatsapp_inbound", lead, fromPhone, textBody })

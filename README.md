@@ -1,19 +1,10 @@
-# NEXORA CRM — V2.0 (All Integrations + Dynamic WP & Mail Variables)
+# NEXORA CRM — V2.1 (100% DB-Driven Dynamic Integrations)
 
-Full-featured, Vercel-ready CRM with **WhatsApp Business Cloud API**, **Gmail SMTP / Webhook**, **AI Agent (Gemini & OpenAI)**, **n8n Automation Bridge**, **Customer Complaints & CSAT Feedback**, and a **Dashboard Dynamic Variable Engine**.
+## Architecture Rule
+- **Vercel Environment Variables:** ONLY `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `ORG_ID`, `CURRENCY_SYMBOL`.
+- **Supabase DB (`workspace_settings`):** ALL WhatsApp Cloud API, Gmail SMTP/Webhook, AI Agent (Gemini/OpenAI), n8n Webhook, and custom `{{variables}}` live in the database and are changed live from the CRM Panel with **zero Vercel redeploys**.
 
-## Upgrade Steps (from V0.1.1 or Fresh Install)
-1. **Run `supabase/schema_v2.sql`** in Supabase Dashboard → SQL Editor → New Query.
-   *(Safe to run on top of V0.1.1 — creates V2 tables and grants `anon` / `authenticated` permissions automatically.)*
-2. **Push to GitHub** and deploy on **Vercel**.
-3. **Vercel Environment Variables**:
-   - Required: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `ORG_ID`, `CURRENCY_SYMBOL`
-   - Optional server-side fallbacks: `WHATSAPP_PHONE_ID`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_VERIFY_TOKEN`, `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `N8N_WEBHOOK_URL`
-   *(You can also attach/update WhatsApp, Gmail, AI, and custom `{{variables}}` dynamically right inside the CRM Dashboard & Connect tab.)*
-
-## Serverless Endpoints Included (`/api/`)
-- `/api/send-whatsapp` — Meta WhatsApp Business Cloud API sender
-- `/api/whatsapp-webhook` — Meta incoming WhatsApp webhook (auto-creates leads & logs messages)
-- `/api/send-email` — Gmail SMTP (`nodemailer`) or Apps Script / Webhook mail sender
-- `/api/ai-reply` — Gemini / OpenAI personalized reply generator + human handover detector
-- `/api/trigger-webhook` — Outgoing n8n / webhook event dispatcher
+## Deploy Steps
+1. Run `supabase/schema_v2.sql` in **Supabase Dashboard → SQL Editor**.
+2. Push this folder to GitHub (Vercel deploys automatically using your existing Supabase env vars).
+3. Open your live CRM → **Overview Dashboard** (for dynamic `{{variables}}`), **Connect** (for WhatsApp, Gmail & n8n), and **AI Agent** (for Gemini/OpenAI keys & Knowledge Base). Every `/api/*` endpoint reads directly from Supabase DB on demand.

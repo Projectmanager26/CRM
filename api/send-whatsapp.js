@@ -1,33 +1,30 @@
 /**
  * Vercel Serverless Function: /api/send-whatsapp
- * Sends WhatsApp messages via Meta Cloud API using dynamic credentials from Dashboard OR Vercel Env Vars.
+ * Reads WhatsApp Phone ID, Access Token & Graph API Version dynamically from Supabase DB (workspace_settings).
  */
+const { fetchDbSettings } = require("./_db");
+
 module.exports = async function handler(req, res) {
   if (req.method !== "POST") {
     return res.status(405).json({ ok: false, error: "Method not allowed" });
   }
 
   try {
-    const {
-      to,
-      message,
-      wabaTemplateName,
-      templateParams,
-      phoneId: bodyPhoneId,
-      accessToken: bodyToken
-    } = req.body || {};
-
-    const phoneId = (bodyPhoneId || process.env.WHATSAPP_PHONE_ID || "").trim();
-    const accessToken = (bodyToken || process.env.WHATSAPP_ACCESS_TOKEN || "").trim();
+    const { to, message, wabaTemplateName, templateParams } = req.body || {};
     const cleanTo = String(to || "").replace(/[^0-9]/g, "");
-
     if (!cleanTo) {
       return res.status(400).json({ ok: false, error: "Valid recipient phone number (with country code) is required." });
     }
+
+    const dbSettings = await fetchDbSettings();
+    const phoneId = String(dbSettings?.wp_phone_id || "").trim();
+    const accessToken = String(dbSettings?.wp_access_token || "").trim();
+    const apiVersion = String(dbSettings?.wp_api_version || "v27.0").trim();
+
     if (!phoneId || !accessToken) {
       return res.status(400).json({
         ok: false,
-        error: "WhatsApp Phone Number ID or Access Token missing. Add them in Integrations Hub or Vercel Env Vars."
+        error: "WhatsApp Phone Number ID or Access Token is not set in DB. Add them in CRM → Connect Panel."
       });
     }
 
@@ -52,7 +49,7 @@ module.exports = async function handler(req, res) {
           text: { preview_url: true, body: String(message || "") }
         };
 
-    const metaRes = await fetch(`https://graph.facebook.com/v20.0/${phoneId}/messages`, {
+    const metaRes = await fetch(`https://graph.facebook.com/${encodeURIComponent(apiVersion)}/${encodeURIComponent(phoneId)}/messages`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${accessToken}`,
@@ -70,7 +67,7 @@ module.exports = async function handler(req, res) {
       });
     }
 
-    return res.status(200).json({ ok: true, provider: "meta_cloud_api", data });
+    return res.status(200).json({ ok: true, provider: "meta_cloud_api", apiVersion, data });
   } catch (err) {
     return res.status(500).json({ ok: false, error: err.message || "Server error" });
   }

@@ -1,10 +1,9 @@
 -- ============================================================
--- NEXORA CRM V2.0 — Complete Supabase PostgreSQL Schema
--- Safe to run on a fresh DB OR directly on top of V0.1.1!
--- Includes explicit anon/authenticated GRANTs to prevent permission errors.
+-- NEXORA CRM V2.1 — Complete Supabase PostgreSQL Schema
+-- Safe to run on a fresh DB, V0.1.1, or V2.0!
+-- Stores ALL WhatsApp, Gmail, AI, n8n & Dynamic Variables in DB.
 -- ============================================================
 
--- 1. Pipelines
 CREATE TABLE IF NOT EXISTS public.pipelines (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   org_id TEXT NOT NULL DEFAULT 'default_org',
@@ -12,7 +11,6 @@ CREATE TABLE IF NOT EXISTS public.pipelines (
   created_at TIMESTAMPTZ DEFAULT now()
 );
 
--- 2. Pipeline Stages
 CREATE TABLE IF NOT EXISTS public.pipeline_stages (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   org_id TEXT NOT NULL DEFAULT 'default_org',
@@ -22,7 +20,6 @@ CREATE TABLE IF NOT EXISTS public.pipeline_stages (
   color TEXT DEFAULT '#6366f1'
 );
 
--- 3. Leads
 CREATE TABLE IF NOT EXISTS public.leads (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   org_id TEXT NOT NULL DEFAULT 'default_org',
@@ -44,7 +41,6 @@ CREATE TABLE IF NOT EXISTS public.leads (
 
 ALTER TABLE public.leads ADD COLUMN IF NOT EXISTS ai_mode TEXT DEFAULT 'hybrid';
 
--- 4. Lead Activity Timeline
 CREATE TABLE IF NOT EXISTS public.lead_activities (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   org_id TEXT NOT NULL DEFAULT 'default_org',
@@ -54,21 +50,22 @@ CREATE TABLE IF NOT EXISTS public.lead_activities (
   created_at TIMESTAMPTZ DEFAULT now()
 );
 
--- 5. Workspace Integrations & Dynamic Variables (V2)
+-- Dynamic Integration Credentials & Custom Variables (100% DB-driven, editable live from Panel)
 CREATE TABLE IF NOT EXISTS public.workspace_settings (
   org_id TEXT PRIMARY KEY DEFAULT 'default_org',
   wp_phone_id TEXT DEFAULT '',
   wp_access_token TEXT DEFAULT '',
   wp_verify_token TEXT DEFAULT 'nexora_verify_123',
+  wp_api_version TEXT DEFAULT 'v27.0',
   wp_waba_id TEXT DEFAULT '',
-  mail_provider TEXT DEFAULT 'gmail_smtp', -- 'gmail_smtp' | 'webhook'
+  mail_provider TEXT DEFAULT 'gmail_smtp',
   gmail_user TEXT DEFAULT '',
   gmail_app_password TEXT DEFAULT '',
   mail_from_name TEXT DEFAULT 'NEXORA Team',
   mail_webhook_url TEXT DEFAULT '',
-  ai_provider TEXT DEFAULT 'gemini', -- 'gemini' | 'openai'
+  ai_provider TEXT DEFAULT 'gemini',
   ai_api_key TEXT DEFAULT '',
-  ai_model TEXT DEFAULT 'gemini-2.5-flash',
+  ai_model TEXT DEFAULT 'gemini-3.8-flash',
   ai_business_name TEXT DEFAULT 'NEXORA Solutions',
   ai_knowledge_base TEXT DEFAULT 'We help businesses automate leads, WhatsApp messaging, Gmail follow-ups, and customer support.',
   ai_tone TEXT DEFAULT 'Professional, concise, and helpful',
@@ -83,7 +80,8 @@ CREATE TABLE IF NOT EXISTS public.workspace_settings (
   updated_at TIMESTAMPTZ DEFAULT now()
 );
 
--- 6. WhatsApp & Email Templates with Dynamic Variables (V2)
+ALTER TABLE public.workspace_settings ADD COLUMN IF NOT EXISTS wp_api_version TEXT DEFAULT 'v27.0';
+
 CREATE TABLE IF NOT EXISTS public.message_templates (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   org_id TEXT NOT NULL DEFAULT 'default_org',
@@ -96,7 +94,6 @@ CREATE TABLE IF NOT EXISTS public.message_templates (
   created_at TIMESTAMPTZ DEFAULT now()
 );
 
--- 7. Unified Omnichannel Messages (WhatsApp & Email) (V2)
 CREATE TABLE IF NOT EXISTS public.messages (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   org_id TEXT NOT NULL DEFAULT 'default_org',
@@ -111,7 +108,6 @@ CREATE TABLE IF NOT EXISTS public.messages (
   created_at TIMESTAMPTZ DEFAULT now()
 );
 
--- 8. Customer Complaints & Support Tickets (V2)
 CREATE TABLE IF NOT EXISTS public.tickets (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   org_id TEXT NOT NULL DEFAULT 'default_org',
@@ -129,7 +125,6 @@ CREATE TABLE IF NOT EXISTS public.tickets (
   resolved_at TIMESTAMPTZ
 );
 
--- 9. Customer Feedback & CSAT (V2)
 CREATE TABLE IF NOT EXISTS public.feedbacks (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   org_id TEXT NOT NULL DEFAULT 'default_org',
@@ -141,14 +136,12 @@ CREATE TABLE IF NOT EXISTS public.feedbacks (
   created_at TIMESTAMPTZ DEFAULT now()
 );
 
--- Indexes
 CREATE INDEX IF NOT EXISTS idx_leads_stage ON public.leads(stage_id);
 CREATE INDEX IF NOT EXISTS idx_leads_created ON public.leads(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_activities_lead ON public.lead_activities(lead_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_messages_lead ON public.messages(lead_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_tickets_status ON public.tickets(status, created_at DESC);
 
--- Disable RLS & Grant Permissions for No-Auth V2 Mode
 GRANT USAGE ON SCHEMA public TO anon, authenticated;
 GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated;
 GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated;
@@ -163,12 +156,10 @@ ALTER TABLE public.messages DISABLE ROW LEVEL SECURITY;
 ALTER TABLE public.tickets DISABLE ROW LEVEL SECURITY;
 ALTER TABLE public.feedbacks DISABLE ROW LEVEL SECURITY;
 
--- Seed default workspace settings
 INSERT INTO public.workspace_settings (org_id)
 VALUES ('default_org')
 ON CONFLICT (org_id) DO NOTHING;
 
--- Seed default pipeline + leads if empty
 DO $$
 DECLARE
   v_pipeline_id UUID;

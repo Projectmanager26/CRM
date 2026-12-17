@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NEXORA CRM — V2.0 AI & Omnichannel Workspace</title>
+  <title>NEXORA CRM — V2.1 (100% DB-Driven Dynamic Panel)</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -244,13 +244,14 @@
             <div class="card">
               <div class="card-header"><h2 class="card-title">WhatsApp, Gmail &amp; n8n Credentials</h2></div>
               <p style="font-size:12.5px; color:var(--text-muted); margin-bottom:14px;">
-                Leave fields blank to use your <strong>Vercel Environment Variables</strong>, or enter them dynamically here to update without redeploying.
+                All credentials below are saved directly in your <strong>Supabase DB (<code>workspace_settings</code>)</strong> and read live by every API &amp; webhook. Change them anytime here — <strong>no Vercel Environment Variables or redeploy required</strong>.
               </p>
               <form id="integrationsForm" style="display:flex; flex-direction:column; gap:13px;">
                 <h3 style="font-size:13px; color:#15803d;">WhatsApp Business Cloud API</h3>
                 <div class="form-grid">
                   <div class="form-field"><label>Phone Number ID</label><input type="text" id="intWpPhoneId" class="input" placeholder="e.g. 109283746512345" /></div>
                   <div class="form-field"><label>Webhook Verify Token</label><input type="text" id="intWpVerify" class="input" placeholder="nexora_verify_123" /></div>
+                  <div class="form-field"><label>Graph API Version</label><input type="text" id="intWpVersion" class="input" placeholder="v27.0" /></div>
                   <div class="form-field full"><label>Permanent Access Token</label><input type="password" id="intWpToken" class="input" placeholder="EAAG..." /></div>
                 </div>
                 <div style="font-size:11.5px; color:var(--text-muted);">Meta Callback URL: <code id="intWpWebhookUrl"></code></div>
@@ -321,8 +322,8 @@
                     <option value="openai">OpenAI API</option>
                   </select>
                 </div>
-                <div class="form-field"><label>Model Name</label><input type="text" id="aiModel" class="input" placeholder="gemini-2.5-flash" /></div>
-                <div class="form-field full"><label>API Key (optional if set in Vercel Env: GEMINI_API_KEY / OPENAI_API_KEY)</label><input type="password" id="aiApiKey" class="input" placeholder="AIza... or sk-..." /></div>
+                <div class="form-field"><label>Model Name</label><input type="text" id="aiModel" class="input" placeholder="gemini-3.8-flash" /></div>
+                <div class="form-field full"><label>AI API Key (saved dynamically in Supabase DB — no Vercel Env needed)</label><input type="password" id="aiApiKey" class="input" placeholder="AIza... or sk-..." /></div>
                 <div class="form-field"><label>Business Name</label><input type="text" id="aiBusinessName" class="input" /></div>
                 <div class="form-field"><label>Communication Tone</label><input type="text" id="aiTone" class="input" placeholder="Friendly, concise, Hinglish/English" /></div>
                 <div class="form-field full">
@@ -413,7 +414,7 @@
               <span id="envStatusBadge" class="mode-pill demo">Checking...</span>
             </div>
             <p style="color:var(--text-muted); margin-bottom:16px; line-height:1.55;">
-              Supabase public keys are injected at deploy time via <code>build.js</code>. WhatsApp, Gmail, and AI keys work from either <strong>Vercel Environment Variables</strong> or your <strong>Integrations Hub</strong>.
+              <strong>ONLY</strong> your Supabase DB connection lives in Vercel Environment Variables. WhatsApp, Gmail, AI Agent, n8n, and all <code>{{variables}}</code> are stored in Supabase DB and updated live from the CRM Panel.
             </p>
             <div style="display:grid; grid-template-columns:1fr; gap:10px; background:#f8fafc; padding:14px; border-radius:10px; border:1px solid var(--border); margin-bottom:16px; font-size:13px;">
               <div><span style="color:#64748b; font-size:11px; display:block;">SUPABASE_URL</span><strong id="envUrlDisplay">-</strong></div>

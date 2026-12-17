@@ -1,8 +1,9 @@
 /**
  * Vercel Serverless Function: /api/send-email
- * Sends personalized emails via Gmail SMTP (App Password) OR forwards to a custom Webhook / Google Apps Script URL.
+ * Reads Gmail SMTP or Mail Webhook settings dynamically from Supabase DB (workspace_settings).
  */
 const nodemailer = require("nodemailer");
+const { fetchDbSettings } = require("./_db");
 
 module.exports = async function handler(req, res) {
   if (req.method !== "POST") {
@@ -10,23 +11,16 @@ module.exports = async function handler(req, res) {
   }
 
   try {
-    const {
-      to,
-      subject,
-      body,
-      provider,
-      gmailUser: bodyUser,
-      gmailPass: bodyPass,
-      fromName,
-      webhookUrl: bodyWebhook
-    } = req.body || {};
-
+    const { to, subject, body } = req.body || {};
     if (!to || !body) {
       return res.status(400).json({ ok: false, error: "Recipient email and message body are required." });
     }
 
-    // Mode 1: Webhook / Google Apps Script / n8n bridge
-    const webhookUrl = (bodyWebhook || "").trim();
+    const dbSettings = await fetchDbSettings();
+    const provider = String(dbSettings?.mail_provider || "gmail_smtp").trim();
+    const fromName = String(dbSettings?.mail_from_name || "NEXORA Team").trim();
+    const webhookUrl = String(dbSettings?.mail_webhook_url || "").trim();
+
     if (provider === "webhook" && webhookUrl) {
       const hookRes = await fetch(webhookUrl, {
         method: "POST",
@@ -39,14 +33,13 @@ module.exports = async function handler(req, res) {
       return res.status(200).json({ ok: true, provider: "webhook" });
     }
 
-    // Mode 2: Gmail SMTP (App Password)
-    const user = (bodyUser || process.env.GMAIL_USER || "").trim();
-    const pass = (bodyPass || process.env.GMAIL_APP_PASSWORD || "").trim();
+    const user = String(dbSettings?.gmail_user || "").trim();
+    const pass = String(dbSettings?.gmail_app_password || "").trim();
 
     if (!user || !pass) {
       return res.status(400).json({
         ok: false,
-        error: "Gmail address or App Password missing. Set them in Integrations Hub or Vercel Env Vars (GMAIL_USER, GMAIL_APP_PASSWORD)."
+        error: "Gmail address or App Password is not set in DB. Add them in CRM → Connect Panel."
       });
     }
 

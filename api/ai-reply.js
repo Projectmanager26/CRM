@@ -1,25 +1,31 @@
 /**
  * Vercel Serverless Function: /api/ai-reply
- * Generates personalized WhatsApp/Email replies grounded in Business Knowledge Base + detects human handover triggers.
+ * Reads AI Provider, API Key, Model, Tone & Knowledge Base dynamically from Supabase DB (workspace_settings).
  */
+const { fetchDbSettings } = require("./_db");
+
 module.exports = async function handler(req, res) {
   if (req.method !== "POST") {
     return res.status(405).json({ ok: false, error: "Method not allowed" });
   }
 
   try {
-    const {
-      provider = "gemini",
-      apiKey: bodyKey,
-      model,
-      businessName = "NEXORA Solutions",
-      knowledgeBase = "",
-      tone = "Professional and concise",
-      channel = "whatsapp",
-      lead = {},
-      customerMessage = "",
-      dynamicVars = {}
-    } = req.body || {};
+    const { channel = "whatsapp", lead = {}, customerMessage = "", dynamicVars = {} } = req.body || {};
+    const dbSettings = await fetchDbSettings();
+
+    const provider = String(dbSettings?.ai_provider || "gemini").trim();
+    const apiKey = String(dbSettings?.ai_api_key || "").trim();
+    const model = String(dbSettings?.ai_model || (provider === "openai" ? "gpt-4o-mini" : "gemini-3.8-flash")).trim();
+    const businessName = String(dbSettings?.ai_business_name || "NEXORA Solutions").trim();
+    const knowledgeBase = String(dbSettings?.ai_knowledge_base || "").trim();
+    const tone = String(dbSettings?.ai_tone || "Professional and concise").trim();
+
+    if (!apiKey) {
+      return res.status(400).json({
+        ok: false,
+        error: `AI API Key (${provider.toUpperCase()}) is not set in DB. Add it in CRM → AI Agent Panel.`
+      });
+    }
 
     const lowerMsg = String(customerMessage || "").toLowerCase();
     const handoverKeywords = ["human", "agent", "manager", "real person", "discount", "complaint", "refund", "angry", "cheat", "fraud", "cancel"];
@@ -40,14 +46,11 @@ module.exports = async function handler(req, res) {
       : `Write a personalized ${channel} follow-up message for ${lead.name || "this customer"} based on their notes and stage.`;
 
     if (provider === "openai") {
-      const key = (bodyKey || process.env.OPENAI_API_KEY || "").trim();
-      if (!key) return res.status(400).json({ ok: false, error: "OpenAI API Key missing. Add it in Integrations Hub or Vercel Env Vars." });
-
       const oaiRes = await fetch("https://api.openai.com/v1/chat/completions", {
         method: "POST",
-        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
         body: JSON.stringify({
-          model: model || "gpt-4o-mini",
+          model,
           messages: [
             { role: "system", content: systemPrompt },
             { role: "user", content: userPrompt }
@@ -61,15 +64,8 @@ module.exports = async function handler(req, res) {
       return res.status(200).json({ ok: true, reply, needsHandover });
     }
 
-    // Default: Gemini API
-    const geminiKey = (bodyKey || process.env.GEMINI_API_KEY || "").trim();
-    if (!geminiKey) {
-      return res.status(400).json({ ok: false, error: "Gemini API Key missing. Add it in Integrations Hub or Vercel Env Vars (GEMINI_API_KEY)." });
-    }
-
-    const geminiModel = model || "gemini-2.5-flash";
     const gemRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
