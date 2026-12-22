@@ -4,47 +4,242 @@
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>NexusCRM · Dashboard</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,600;14..32,700;14..32,800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 <link rel="stylesheet" href="css/styles.css">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<style>
+.dash-kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:16px}
+.kpi-card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px 18px;opacity:0;transform:translateY(14px);transition:opacity .45s cubic-bezier(.16,1,.3,1),transform .45s cubic-bezier(.16,1,.3,1)}
+.kpi-card.in{opacity:1;transform:translateY(0)}
+.kpi-lbl{font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:var(--text-3);display:flex;align-items:center;justify-content:space-between}
+.kpi-val{font-size:26px;font-weight:800;margin-top:8px;letter-spacing:-.5px;font-variant-numeric:tabular-nums}
+.kpi-sub{font-size:11.5px;color:var(--text-2);margin-top:4px}
+
+.bento-grid{display:grid;grid-template-columns:repeat(12,1fr);gap:14px}
+.bento-card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px 18px;display:flex;flex-direction:column;justify-content:space-between;min-width:0;min-height:0;opacity:0;transform:translateY(14px);transition:opacity .45s cubic-bezier(.16,1,.3,1),transform .45s cubic-bezier(.16,1,.3,1)}
+.bento-card.in{opacity:1;transform:translateY(0)}
+.col-8{grid-column:span 8}.col-4{grid-column:span 4}.col-6{grid-column:span 6}
+.card-hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+.card-hd h3{font-size:14px;font-weight:800;margin:0}
+.card-hd p{font-size:11.5px;color:var(--text-3);margin:2px 0 0}
+.canvas-wrapper{position:relative;width:100%;height:260px}
+.prog-row{display:flex;align-items:center;gap:10px;margin-bottom:10px;font-size:12.5px}
+.prog-bar{flex:1;height:7px;border-radius:6px;background:var(--surface-2);overflow:hidden}
+.prog-fill{height:100%;border-radius:6px;transition:width .9s cubic-bezier(.16,1,.3,1)}
+@media(max-width:1100px){.dash-kpis{grid-template-columns:repeat(2,1fr)}.col-8,.col-4,.col-6{grid-column:span 12}}
+@media(max-width:640px){.dash-kpis{grid-template-columns:1fr}}
+</style>
 </head>
 <body>
+<div class="nx-boot-overlay" id="bootOverlay">
+  <div class="nx-boot-dot"></div><div class="nx-boot-dot"></div><div class="nx-boot-dot"></div>
+</div>
 <div class="shell">
   <aside id="appSidebar"></aside>
   <div class="main">
-    <div id="appTopbar"></div>
+    <header id="appTopbar"></header>
     <div class="page">
-<div class="kpi-row" id="kpis"></div>
-<div class="dash-grid">
-  <div class="card"><div class="card-h"><h3>Recent Leads</h3><a href="leads.html">Open Lead DB →</a></div><div id="recentLeads"></div></div>
-  <div class="card"><div class="card-h"><h3>Recent Activity</h3><a href="workflows.html">Open FlowForge →</a></div><div id="actList"></div></div>
-</div>
-</div>
+      <div class="dash-kpis" id="kpiRow">
+        <div class="kpi-card"><div class="kpi-lbl">Total Leads <i class="fas fa-users" style="color:#6366f1"></i></div><div class="kpi-val tnum" id="kLeads">—</div><div class="kpi-sub">Active in CRM</div></div>
+        <div class="kpi-card"><div class="kpi-lbl">Pipeline Value <i class="fas fa-indian-rupee-sign" style="color:#10b981"></i></div><div class="kpi-val tnum" id="kVal">—</div><div class="kpi-sub">Total deal value</div></div>
+        <div class="kpi-card"><div class="kpi-lbl">Open Inquiries <i class="fab fa-whatsapp" style="color:#25d366"></i></div><div class="kpi-val tnum" id="kInq">—</div><div class="kpi-sub">Pending review</div></div>
+        <div class="kpi-card"><div class="kpi-lbl">Active Workflows <i class="fas fa-project-diagram" style="color:#f59e0b"></i></div><div class="kpi-val tnum" id="kWf">—</div><div class="kpi-sub">FlowForge automations</div></div>
+      </div>
+
+      <div class="bento-grid">
+        <div class="bento-card col-8" id="cardTrend">
+          <div class="card-hd">
+            <div><h3>Lead & Revenue Velocity</h3><p>Recent 7-day lead intake trend</p></div>
+            <span class="mode-pill live" id="trendPill">Live</span>
+          </div>
+          <div class="canvas-wrapper"><canvas id="chartTrend"></canvas></div>
+        </div>
+
+        <div class="bento-card col-4" id="cardStages">
+          <div class="card-hd"><div><h3>Pipeline Breakdown</h3><p>Leads by stage</p></div></div>
+          <div class="canvas-wrapper"><canvas id="chartStages"></canvas></div>
+        </div>
+
+        <div class="bento-card col-6" id="cardSources">
+          <div class="card-hd"><div><h3>Leads by Channel</h3><p>Acquisition sources</p></div></div>
+          <div class="canvas-wrapper"><canvas id="chartSources"></canvas></div>
+        </div>
+
+        <div class="bento-card col-6" id="cardRecent">
+          <div class="card-hd">
+            <div><h3>Stage Conversion Progress</h3><p>Distribution across active stages</p></div>
+            <a class="btn btn-g btn-sm" href="pipelines.html">Open Board</a>
+          </div>
+          <div id="stageProgressList" style="flex:1;display:flex;flex-direction:column;justify-content:center"></div>
+        </div>
+      </div>
+    </div>
   </div>
 </div>
-<script src="js/config.js"></script><script src="js/db.js"></script><script src="js/layout.js"></script>
+
+<script src="js/config.js"></script>
+<script src="js/db.js"></script>
+<script src="js/layout.js"></script>
 <script>
+(async function(){
+  const ctx = await NexusUI.bootPage("dashboard", "Dashboard");
+  const cid = ctx.companyId;
+  let charts = [];
 
-(async () => {
-  const { companyId } = await NexusUI.bootPage("dashboard", "Dashboard");
-  if (!companyId) return;
-  const [leads, wfs, tpls, inqs, acts] = await Promise.all([
-    NexoraDB.fetchLeads(companyId), NexoraDB.fetchWorkflows(companyId),
-    NexoraDB.fetchTemplates(companyId), NexoraDB.fetchInquiries(companyId), NexoraDB.fetchActivities(companyId)
-  ]);
-  const totalVal = leads.reduce((a, l) => a + Number(l.deal_value || 0), 0);
-  const approvedWaba = tpls.filter((t) => t.channel === "whatsapp" && t.approval_status === "APPROVED").length;
-  document.getElementById("kpis").innerHTML = [
-    { l: "Pipeline Value", v: NexusUI.money(totalVal), d: `${leads.length} qualified leads`, ic: "fa-chart-pie", c: "#6366f1", bg: "#6366f120" },
-    { l: "WABA Inquiries", v: inqs.length, d: "Waiting for lead conversion", ic: "fa-whatsapp", c: "#10b981", bg: "#10b98120" },
-    { l: "Approved WABA Templates", v: approvedWaba, d: `${tpls.length} total templates`, ic: "fa-check-circle", c: "#a855f7", bg: "#a855f720" },
-    { l: "Active Workflows", v: wfs.filter((w) => w.active).length, d: `${wfs.length} FlowForge flows`, ic: "fa-project-diagram", c: "#f59e0b", bg: "#f59e0b20" }
-  ].map((k) => `<div class="kpi"><div class="kpi-top"><span class="kpi-lbl">${k.l}</span><span class="kpi-ic" style="background:${k.bg};color:${k.c}"><i class="fas ${k.ic}"></i></span></div><div class="kpi-val">${k.v}</div><div class="kpi-d">${k.d}</div></div>`).join("");
+  // Progressive left-to-right line mask plugin reading live --surface color
+  const lineMaskPlugin = {
+    id: "lineMask",
+    afterDatasetsDraw(chart) {
+      if (chart._maskProgress == null || chart._maskProgress >= 1) return;
+      const { ctx: c, chartArea, scales } = chart;
+      if (!chartArea) return;
+      const surf = getComputedStyle(document.documentElement).getPropertyValue("--surface").trim() || "#ffffff";
+      const xStart = chartArea.left + (chartArea.right - chartArea.left) * chart._maskProgress;
+      c.save();
+      c.fillStyle = surf;
+      c.fillRect(xStart, chartArea.top - 6, chartArea.right - xStart + 12, (scales.x ? scales.x.bottom : chartArea.bottom) - chartArea.top + 12);
+      c.restore();
+    }
+  };
 
-  document.getElementById("recentLeads").innerHTML = leads.slice(0, 6).map((l) => `<div style="display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--border)"><div><b>${NexusUI.esc(l.name)}</b><div style="font-size:11px;color:var(--muted)">${NexusUI.esc(l.phone || l.email || "")}</div></div><b>${NexusUI.money(l.deal_value)}</b></div>`).join("") || '<div class="empty">No leads yet.</div>';
-  document.getElementById("actList").innerHTML = acts.slice(0, 8).map((a) => `<div style="padding:8px 0;border-bottom:1px solid var(--border);font-size:12.5px">${NexusUI.esc(a.content)}<div style="font-size:11px;color:var(--muted)">${NexusUI.fmtTime(a.created_at)}</div></div>`).join("") || '<div class="empty">No activity yet.</div>';
+  function destroyCharts() {
+    charts.forEach((ch) => { ch._revealActive = false; try { ch.destroy(); } catch {} });
+    charts = [];
+  }
+
+  let cachedData = null;
+
+  async function loadAndRender(animateSeq = true) {
+    if (!cachedData) {
+      const [leads, stages, inqs, wfs] = await Promise.all([
+        NexoraDB.fetchLeads(cid),
+        NexoraDB.fetchStages(cid),
+        NexoraDB.fetchInquiries(cid),
+        NexoraDB.fetchWorkflows(cid)
+      ]);
+      cachedData = { leads: leads.filter(l => !l.is_hidden), stages, inqs: inqs.filter(i => !i.is_hidden), wfs };
+    }
+    const { leads, stages, inqs, wfs } = cachedData;
+
+    document.getElementById("kLeads").textContent = leads.length;
+    document.getElementById("kVal").textContent = NexusUI.money(leads.reduce((s, l) => s + Number(l.deal_value || 0), 0));
+    document.getElementById("kInq").textContent = inqs.length;
+    document.getElementById("kWf").textContent = wfs.filter(w => w.active !== false).length;
+
+    // Build 7-day trend
+    const days = [];
+    const dayCounts = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(Date.now() - i * 86400000);
+      const key = d.toISOString().slice(0, 10);
+      days.push(d.toLocaleDateString("en-IN", { day: "2-digit", month: "short" }));
+      dayCounts.push(leads.filter(l => String(l.created_at || "").slice(0, 10) === key).length);
+    }
+
+    // Stage counts
+    const stageMap = new Map(stages.map(s => [s.id, s]));
+    const stCounts = {};
+    leads.forEach(l => {
+      const name = stageMap.get(l.stage_id)?.name || "Unassigned";
+      stCounts[name] = (stCounts[name] || 0) + 1;
+    });
+    const stLabels = Object.keys(stCounts).length ? Object.keys(stCounts) : ["No Leads"];
+    const stVals = Object.keys(stCounts).length ? Object.values(stCounts) : [1];
+
+    // Source counts
+    const srcCounts = {};
+    leads.forEach(l => {
+      const s = l.source || "Direct";
+      srcCounts[s] = (srcCounts[s] || 0) + 1;
+    });
+    const srcLabels = Object.keys(srcCounts).length ? Object.keys(srcCounts) : ["Direct"];
+    const srcVals = Object.keys(srcCounts).length ? Object.values(srcCounts) : [0];
+
+    // Progress panel
+    const total = Math.max(1, leads.length);
+    const palette = ["#6366f1", "#8b5cf6", "#10b981", "#f59e0b", "#3b82f6", "#ec4899"];
+    document.getElementById("stageProgressList").innerHTML = stLabels.slice(0, 6).map((lbl, idx) => {
+      const cnt = stCounts[lbl] || 0;
+      const pct = Math.round((cnt / total) * 100);
+      return `<div class="prog-row"><span style="width:120px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${NexusUI.esc(lbl)}</span><div class="prog-bar"><div class="prog-fill" style="width:${pct}%;background:${palette[idx % palette.length]}"></div></div><span class="tnum" style="width:42px;text-align:right;font-weight:700">${cnt}</span></div>`;
+    }).join("");
+
+    destroyCharts();
+    const cs = getComputedStyle(document.documentElement);
+    const textCol = cs.getPropertyValue("--text-2").trim() || "#64748b";
+    const gridCol = cs.getPropertyValue("--border").trim() || "#e2e8f0";
+    Chart.defaults.color = textCol;
+    Chart.defaults.borderColor = gridCol;
+
+    const mountTrend = () => {
+      const ch = new Chart(document.getElementById("chartTrend"), {
+        type: "line",
+        plugins: [lineMaskPlugin],
+        data: {
+          labels: days,
+          datasets: [{
+            label: "New Leads", data: dayCounts,
+            borderColor: "#6366f1", backgroundColor: "rgba(99,102,241,0.14)",
+            fill: true, tension: 0.35, pointRadius: 4, pointBackgroundColor: "#6366f1"
+          }]
+        },
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          animation: false,
+          plugins: { legend: { display: false } },
+          scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
+        }
+      });
+      ch._maskProgress = animateSeq ? 0 : 1;
+      ch._revealActive = animateSeq;
+      if (animateSeq) {
+        const start = performance.now();
+        const step = (now) => {
+          if (!ch._revealActive) return;
+          ch._maskProgress = Math.min(1, (now - start) / 1100);
+          ch.update("none");
+          if (ch._maskProgress < 1) requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      }
+      charts.push(ch);
+    };
+
+    const mountStages = () => {
+      charts.push(new Chart(document.getElementById("chartStages"), {
+        type: "doughnut",
+        data: { labels: stLabels, datasets: [{ data: stVals, backgroundColor: palette, borderWidth: 0 }] },
+        options: { responsive: true, maintainAspectRatio: false, cutout: "66%", plugins: { legend: { position: "bottom", labels: { boxWidth: 10, padding: 12 } } } }
+      }));
+    };
+
+    const mountSources = () => {
+      charts.push(new Chart(document.getElementById("chartSources"), {
+        type: "bar",
+        data: { labels: srcLabels, datasets: [{ label: "Leads", data: srcVals, backgroundColor: "#6366f1", borderRadius: 8 }] },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } }
+      }));
+    };
+
+    if (!animateSeq) {
+      mountTrend(); mountStages(); mountSources();
+      return;
+    }
+
+    // Choreography under 3.5s
+    setTimeout(() => document.getElementById("bootOverlay").classList.add("done"), 380);
+    document.querySelectorAll(".kpi-card").forEach((el, i) => setTimeout(() => el.classList.add("in"), 450 + i * 60));
+    setTimeout(() => { document.getElementById("cardTrend").classList.add("in"); setTimeout(mountTrend, 140); }, 700);
+    setTimeout(() => { document.getElementById("cardStages").classList.add("in"); setTimeout(mountStages, 140); }, 1050);
+    setTimeout(() => { document.getElementById("cardSources").classList.add("in"); setTimeout(mountSources, 140); }, 1380);
+    setTimeout(() => { document.getElementById("cardRecent").classList.add("in"); }, 1650);
+  }
+
+  await loadAndRender(true);
+  window.addEventListener("nexus-theme-change", () => loadAndRender(false));
+  window.addEventListener("nexus-lead-created", () => { cachedData = null; loadAndRender(false); });
 })();
-
 </script>
 </body>
 </html>

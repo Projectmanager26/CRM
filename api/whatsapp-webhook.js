@@ -1,6 +1,6 @@
 const {
   getSupabaseEnv, sbGet, sbPost, sbPatch, fetchCompanySettings, resolveWabaConfig,
-  createNotification, generateAiReply, sendWhatsAppMessage
+  createNotification, generateAiReply, sendWhatsAppMessage, isBlockedContact
 } = require("./_db");
 const { executeDueWorkflows } = require("./run-workflows");
 
@@ -42,6 +42,7 @@ module.exports = async function handler(req, res) {
       const contactName = change.contacts?.[0]?.profile?.name || `WhatsApp +${fromPhone}`;
       const extId = msg.id || "";
       if (!fromPhone) return res.status(200).json({ ok: true });
+      if (await isBlockedContact(cid, 'whatsapp', fromPhone)) return res.status(200).json({ ok: true, blocked: true });
 
       if (extId) {
         const dup = await sbGet(`nexora_messages?company_id=eq.${cid}&external_id=eq.${encodeURIComponent(extId)}&limit=1`);

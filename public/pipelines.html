@@ -45,7 +45,7 @@
 
   function render() {
     const pStages = stages.filter((s) => s.pipeline_id === activePipeId);
-    const pLeads = leads.filter((l) => l.pipeline_id === activePipeId);
+    const pLeads = leads.filter((l) => l.pipeline_id === activePipeId && !l.is_hidden);
     document.getElementById("kanban").innerHTML = pStages.map((st) => {
       const ds = pLeads.filter((l) => l.stage_id === st.id);
       return `<div class="kcol" data-stage="${st.id}"><div class="kcol-h"><span class="st"><span class="dot" style="background:${st.color || "#6366f1"}"></span>${NexusUI.esc(st.name)}</span><span>${ds.length}</span></div>
@@ -72,9 +72,63 @@
 
   document.getElementById("pipeSelect").onchange = (e) => { activePipeId = e.target.value; render(); };
   document.getElementById("btnNewStage").onclick = async () => { const n = prompt("Stage name:"); if (!n?.trim() || !activePipeId) return; await NexoraDB.addStage(companyId, activePipeId, n.trim(), "#a855f7"); load(); };
-  document.getElementById("btnNewPipe").onclick = async () => { const n = prompt("Pipeline name:"); if (!n?.trim()) return; const p = await NexoraDB.createPipeline(companyId, { name: n.trim() }); activePipeId = p.id; load(); };
+  document.getElementById("btnNewPipe").onclick = () => window.openQuickPipelineModal(companyId, load);
   load();
 })();
+
+
+// V7.2 Quick Pipeline Creator with 1-Click Presets
+window.openQuickPipelineModal = async function(companyId, onCreated) {
+  let stageList = ["New Inquiry", "Qualified", "Proposal", "Closed Won"];
+  const presets = {
+    "Sales": ["New Inquiry", "Qualified", "Proposal", "Negotiation", "Closed Won"],
+    "Real Estate": ["New Lead", "Site Visit", "Budget Verified", "Booked / Won"],
+    "SaaS": ["New Signup", "Live Demo", "Trial Active", "Subscribed"],
+    "Support": ["Open Ticket", "In Progress", "Waiting Customer", "Resolved"]
+  };
+  NexusUI.openModal(`
+    <div class="modal-h"><h3><i class="fas fa-columns" style="color:#6366f1"></i> Quick Create Pipeline</h3><button class="btn btn-g btn-sm" onclick="closeModal()"><i class="fas fa-times"></i></button></div>
+    <div style="display:grid;gap:10px;margin-top:10px">
+      <div><label class="lbl">1-Click Presets</label>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">${Object.keys(presets).map(k => `<button type="button" class="btn btn-g btn-sm" data-preset="${k}">${k}</button>`).join("")}</div>
+      </div>
+      <div><label class="lbl">Pipeline Name *</label><input class="inp" id="qpName" placeholder="e.g. Sales Pipeline"></div>
+      <div><label class="lbl">Stages (Click × to remove, or add below)</label><div id="qpChips" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px"></div>
+        <div style="display:flex;gap:6px"><input class="inp" id="qpAddStageInp" placeholder="Add stage name..."><button type="button" class="btn btn-g btn-sm" id="qpAddStageBtn">Add</button></div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px">
+        <button class="btn btn-g" onclick="closeModal()">Cancel</button>
+        <button class="btn btn-p" id="qpSaveBtn"><i class="fas fa-check"></i> Create Pipeline</button>
+      </div>
+    </div>
+  `);
+  const renderChips = () => {
+    document.getElementById("qpChips").innerHTML = stageList.map((s, i) => `<span class="mode-pill" style="display:inline-flex;align-items:center;gap:6px">${NexusUI.esc(s)} <i class="fas fa-times" style="cursor:pointer" data-rm-st="${i}"></i></span>`).join("");
+    document.querySelectorAll("[data-rm-st]").forEach(el => el.onclick = () => { stageList.splice(+el.dataset.rmSt, 1); renderChips(); });
+  };
+  renderChips();
+  document.querySelectorAll("[data-preset]").forEach(b => b.onclick = () => {
+    document.getElementById("qpName").value = b.dataset.preset + " Pipeline";
+    stageList = [...presets[b.dataset.preset]];
+    renderChips();
+  });
+  document.getElementById("qpAddStageBtn").onclick = () => {
+    const v = document.getElementById("qpAddStageInp").value.trim();
+    if (v) { stageList.push(v); document.getElementById("qpAddStageInp").value = ""; renderChips(); }
+  };
+  document.getElementById("qpSaveBtn").onclick = async () => {
+    const name = document.getElementById("qpName").value.trim();
+    if (!name) return NexusUI.toast("Enter a pipeline name", "err");
+    const btn = document.getElementById("qpSaveBtn");
+    NexusUI.setBtnLoading(btn, true, "Creating...");
+    try {
+      await NexoraDB.createPipeline(companyId, { name, stagesList: stageList });
+      NexusUI.toast("Pipeline created!");
+      closeModal();
+      if (onCreated) onCreated(); else location.reload();
+    } catch (err) { NexusUI.toast(err.message, "err"); NexusUI.setBtnLoading(btn, false); }
+  };
+};
 
 </script>
 </body>

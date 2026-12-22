@@ -70,7 +70,7 @@ window.NexoraDB = (function () {
   async function createUser(cid, p) { const rec = { company_id: cid, name: p.name.trim(), email: p.email.trim(), department: p.department || "Sales", skills: p.skills || "", active: true }; if (mode === "supabase") { const { data, error } = await sb.from("nexora_users").insert([rec]).select().single(); if (error) throw error; return data; } const s = ensureDemo(), c = { ...rec, id: uuid() }; s.users.unshift(c); saveDemo(s); return c; }
   async function deleteUser(id) { if (mode === "supabase") { await sb.from("nexora_users").delete().eq("id", id); return true; } const s = ensureDemo(); s.users = s.users.filter((u) => u.id !== id); saveDemo(s); return true; }
   async function fetchProducts(cid) { if (mode === "supabase") { const { data, error } = await sb.from("nexora_products").select("*").eq("company_id", cid); if (error) throw error; return data || []; } return ensureDemo().products.filter((p) => p.company_id === cid); }
-  async function createProduct(cid, p) { const rec = { company_id: cid, name: p.name.trim(), category: p.category || "General", price: Number(p.price || 0), color: p.color || "#6366f1" }; if (mode === "supabase") { const { data, error } = await sb.from("nexora_products").insert([rec]).select().single(); if (error) throw error; return data; } const s = ensureDemo(), c = { ...rec, id: uuid() }; s.products.unshift(c); saveDemo(s); return c; }
+  async function createProduct(cid, p) { const rec = { company_id: cid, name: p.name.trim(), category: p.category || "General", price: Number(p.price || 0), color: p.color || "#6366f1", description: (p.description || "").trim() }; if (mode === "supabase") { const { data, error } = await sb.from("nexora_products").insert([rec]).select().single(); if (error) throw error; return data; } const s = ensureDemo(), c = { ...rec, id: uuid() }; s.products.unshift(c); saveDemo(s); return c; }
   async function deleteProduct(id) { if (mode === "supabase") { await sb.from("nexora_products").delete().eq("id", id); return true; } const s = ensureDemo(); s.products = s.products.filter((p) => p.id !== id); saveDemo(s); return true; }
   async function fetchPipelines(cid) { if (mode === "supabase") { const { data, error } = await sb.from("nexora_pipelines").select("*").eq("company_id", cid).order("created_at", { ascending: true }); if (error) throw error; return data || []; } return ensureDemo().pipelines.filter((p) => p.company_id === cid); }
   async function fetchStages(cid) { if (mode === "supabase") { const { data, error } = await sb.from("nexora_stages").select("*").eq("company_id", cid).order("position", { ascending: true }); if (error) throw error; return data || []; } return ensureDemo().stages.filter((st) => st.company_id === cid).sort((a, b) => a.position - b.position); }
@@ -87,7 +87,7 @@ window.NexoraDB = (function () {
   }
   async function fetchForms(cid) { if (mode === "supabase") { const { data, error } = await sb.from("nexora_forms").select("*").eq("company_id", cid).order("created_at", { ascending: false }); if (error) throw error; return data || []; } return ensureDemo().forms.filter((f) => f.company_id === cid); }
   async function fetchFormById(fid) { if (mode === "supabase") { const { data, error } = await sb.from("nexora_forms").select("*").eq("id", fid).maybeSingle(); if (error) throw error; return data; } return ensureDemo().forms.find((f) => f.id === fid); }
-  async function saveForm(cid, p) { const rec = { company_id: cid, product_id: p.product_id || null, pipeline_id: p.pipeline_id || null, name: p.name.trim(), description: (p.description || "").trim(), fields: Array.isArray(p.fields) ? p.fields : [] }; if (mode === "supabase") { const { data, error } = p.id ? await sb.from("nexora_forms").update(rec).eq("id", p.id).select().single() : await sb.from("nexora_forms").insert([rec]).select().single(); if (error) throw error; return data; } const s = ensureDemo(), c = { ...rec, id: p.id || uuid() }; s.forms.unshift(c); saveDemo(s); return c; }
+  async function saveForm(cid, p) { const rec = { company_id: cid, product_id: p.product_id || null, pipeline_id: p.pipeline_id || null, name: p.name.trim(), description: (p.description || "").trim(), fields: Array.isArray(p.fields) ? p.fields : [], stage_id: p.stage_id || null, status: p.status || "draft", settings: p.settings || {} }; if (mode === "supabase") { const { data, error } = p.id ? await sb.from("nexora_forms").update(rec).eq("id", p.id).select().single() : await sb.from("nexora_forms").insert([rec]).select().single(); if (error) throw error; return data; } const s = ensureDemo(), c = { ...rec, id: p.id || uuid() }; s.forms.unshift(c); saveDemo(s); return c; }
   async function deleteForm(id) { if (mode === "supabase") { await sb.from("nexora_forms").delete().eq("id", id); return true; } const s = ensureDemo(); s.forms = s.forms.filter((f) => f.id !== id); saveDemo(s); return true; }
   async function fetchLeads(cid) { if (mode === "supabase") { const { data, error } = await sb.from("nexora_leads").select("*").eq("company_id", cid).order("created_at", { ascending: false }); if (error) throw error; return data || []; } return ensureDemo().leads.filter((l) => l.company_id === cid); }
   async function createLead(cid, p) { const rec = { company_id: cid, product_id: p.product_id || null, pipeline_id: p.pipeline_id || null, stage_id: p.stage_id || null, form_id: p.form_id || null, name: p.name.trim(), phone: (p.phone || "").trim(), email: (p.email || "").trim(), source: p.source || "Manual", deal_value: Number(p.deal_value || 0), priority: p.priority || "Medium", assigned_type: "ai", assigned_name: "AI Agent", ai_mode: "hybrid", notes: p.notes || "", custom_fields: p.custom_fields || {} }; if (mode === "supabase") { const { data, error } = await sb.from("nexora_leads").insert([rec]).select().single(); if (error) throw error; return data; } const s = ensureDemo(), c = { ...rec, id: uuid(), created_at: new Date().toISOString() }; s.leads.unshift(c); saveDemo(s); return c; }
@@ -120,7 +120,7 @@ window.NexoraDB = (function () {
   async function createFeedback(cid, f) { const rec = { company_id: cid, ticket_id: f.ticket_id || null, lead_id: f.lead_id || null, customer_name: f.customer_name.trim(), rating: Number(f.rating), comment: f.comment || "" }; if (mode === "supabase") { const { data, error } = await sb.from("nexora_feedbacks").insert([rec]).select().single(); if (error) throw error; return data; } const s = ensureDemo(), c = { ...rec, id: uuid(), created_at: new Date().toISOString() }; s.feedbacks.unshift(c); saveDemo(s); return c; }
   async function fetchWorkflows(cid) { if (mode === "supabase") { const { data, error } = await sb.from("nexora_workflows").select("*").eq("company_id", cid).order("created_at", { ascending: false }); if (error) throw error; return data || []; } return ensureDemo().workflows.filter((w) => w.company_id === cid); }
   async function saveWorkflow(cid, wf) {
-    const rec = { company_id: cid, name: wf.name.trim(), trigger_type: wf.trigger_type || "new_lead", trigger_config: wf.trigger_config || {}, steps: Array.isArray(wf.steps) ? wf.steps : [], graph_data: wf.graph_data || {}, active: wf.active !== false };
+    const rec = { company_id: cid, name: wf.name.trim(), trigger_type: wf.trigger_type || "new_lead", trigger_config: wf.trigger_config || {}, steps: Array.isArray(wf.steps) ? wf.steps : [], graph_data: wf.graph_data || {}, pipeline_id: wf.pipeline_id || null, active: wf.active !== false };
     if (mode === "supabase") {
       const { data, error } = wf.id ? await sb.from("nexora_workflows").update(rec).eq("id", wf.id).select().single() : await sb.from("nexora_workflows").insert([rec]).select().single();
       if (error) throw error; return data;
@@ -131,8 +131,63 @@ window.NexoraDB = (function () {
   async function deleteWorkflow(id) { if (mode === "supabase") { await sb.from("nexora_workflows").delete().eq("id", id); return true; } const s = ensureDemo(); s.workflows = s.workflows.filter((w) => w.id !== id); saveDemo(s); return true; }
   async function fetchWorkflowRuns(cid) { if (mode === "supabase") { const { data } = await sb.from("nexora_workflow_runs").select("*").eq("company_id", cid).order("created_at", { ascending: false }).limit(20); return data || []; } return ensureDemo().workflow_runs.filter((r) => r.company_id === cid); }
 
+
+  async function fetchBlockedContacts(cid) {
+    if (mode === "supabase") {
+      const { data, error } = await sb.from("nexora_blocked_contacts").select("*").eq("company_id", cid).order("created_at", { ascending: false });
+      if (error) return [];
+      return data || [];
+    }
+    const s = ensureDemo(); s.blocked = s.blocked || [];
+    return s.blocked.filter((b) => b.company_id === cid);
+  }
+  async function blockContact(cid, { channel = "whatsapp", contact_value, reason = "Blocked by user" }) {
+    const clean = channel === "email" ? String(contact_value || "").trim().toLowerCase() : String(contact_value || "").replace(/[^0-9]/g, "");
+    if (!clean) return null;
+    const rec = { company_id: cid, channel, contact_value: clean, reason };
+    if (mode === "supabase") {
+      const { data, error } = await sb.from("nexora_blocked_contacts").insert([rec]).select().single();
+      if (error) throw error;
+      return data;
+    }
+    const s = ensureDemo(); s.blocked = s.blocked || [];
+    const c = { ...rec, id: uuid(), created_at: new Date().toISOString() };
+    s.blocked.unshift(c); saveDemo(s); return c;
+  }
+  async function unblockContact(id) {
+    if (mode === "supabase") { await sb.from("nexora_blocked_contacts").delete().eq("id", id); return true; }
+    const s = ensureDemo(); s.blocked = (s.blocked || []).filter((b) => b.id !== id); saveDemo(s); return true;
+  }
+  async function setLeadHidden(id, isHidden = true) {
+    return updateLead(id, { is_hidden: !!isHidden });
+  }
+  async function setInquiryHidden(id, isHidden = true) {
+    if (mode === "supabase") { await sb.from("nexora_inquiries").update({ is_hidden: !!isHidden }).eq("id", id); return true; }
+    const s = ensureDemo(); const i = s.inquiries.find((x) => x.id === id); if (i) i.is_hidden = !!isHidden; saveDemo(s); return true;
+  }
+  async function fetchFormSubmissions(formId) {
+    if (mode === "supabase") {
+      const { data, error } = await sb.from("nexora_form_submissions").select("*").eq("form_id", formId).order("created_at", { ascending: false }).limit(100);
+      if (error) return [];
+      return data || [];
+    }
+    const s = ensureDemo(); s.form_submissions = s.form_submissions || [];
+    return s.form_submissions.filter((x) => x.form_id === formId);
+  }
+  async function saveFormSubmission(cid, { form_id, lead_id = null, payload = {} }) {
+    const rec = { company_id: cid, form_id, lead_id, payload };
+    if (mode === "supabase") {
+      const { data, error } = await sb.from("nexora_form_submissions").insert([rec]).select().single();
+      if (error) return null;
+      return data;
+    }
+    const s = ensureDemo(); s.form_submissions = s.form_submissions || [];
+    const c = { ...rec, id: uuid(), created_at: new Date().toISOString() };
+    s.form_submissions.unshift(c); saveDemo(s); return c;
+  }
+
   return {
-    init, getMode, getEnv, fetchCompanies, createCompany, fetchUsers, createUser, deleteUser,
+    init, fetchBlockedContacts, blockContact, unblockContact, setLeadHidden, setInquiryHidden, fetchFormSubmissions, saveFormSubmission, getMode, getEnv, fetchCompanies, createCompany, fetchUsers, createUser, deleteUser,
     fetchProducts, createProduct, deleteProduct, fetchPipelines, fetchStages, createPipeline, addStage,
     fetchForms, fetchFormById, saveForm, deleteForm, fetchLeads, createLead, updateLead, deleteLead,
     fetchInquiries, dismissInquiry, fetchMessages, logMessage, fetchSettings, saveSettings,

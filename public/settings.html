@@ -19,6 +19,8 @@
   <button class="stab on" data-t="waba"><i class="fab fa-whatsapp"></i> Meta WABA</button>
   <button class="stab" data-t="mail"><i class="fas fa-envelope"></i> Mail Setup</button>
   <button class="stab" data-t="ai"><i class="fas fa-robot"></i> AI Setup</button>
+  <button class="stab" data-t="products"><i class="fas fa-box-open"></i> Products (AI Catalog)</button>
+  <button class="stab" data-t="blocked"><i class="fas fa-ban"></i> Blocked</button>
   <button class="stab" data-t="workspace"><i class="fas fa-building"></i> Workspaces</button>
 </div>
 
@@ -59,6 +61,24 @@
       <div class="ff full"><button type="submit" class="btn btn-p" style="justify-self:start"><i class="fas fa-robot"></i> Save AI Settings</button></div>
     </form>
   </div>
+</div>
+
+
+<div class="spanel" id="p-products">
+  <div class="card" style="margin-bottom:16px"><div class="card-h"><h3>Add Product (Auto-Read by AI Agent)</h3></div>
+    <form id="prodForm" class="fgrid">
+      <div class="ff"><label>Product Name *</label><input class="inp" id="prName" required placeholder="e.g. NexusCRM Pro"></div>
+      <div class="ff"><label>Category</label><input class="inp" id="prCat" placeholder="SaaS / Real Estate / Service"></div>
+      <div class="ff"><label>Price (₹)</label><input class="inp" type="number" id="prPrice" value="0"></div>
+      <div class="ff"><label>Short Description (for AI)</label><input class="inp" id="prDesc" placeholder="Key features, billing cycle, etc."></div>
+      <div class="ff full"><button type="submit" class="btn btn-p btn-sm" style="justify-self:start"><i class="fas fa-plus"></i> Add Product</button></div>
+    </form>
+  </div>
+  <div class="card"><div class="card-h"><h3>Listed Products</h3></div><div id="prodList"></div></div>
+</div>
+
+<div class="spanel" id="p-blocked">
+  <div class="card"><div class="card-h"><h3>Blocked WhatsApp Numbers &amp; Email Senders</h3></div><div id="blockedList"></div></div>
 </div>
 
 <div class="spanel" id="p-workspace">
@@ -123,6 +143,26 @@
 
   document.getElementById("compGrid").innerHTML = companies.map((c) => `<div class="card"><b>${NexusUI.esc(c.name)}</b><div style="font-size:11px;color:var(--muted);margin:4px 0 10px">${NexusUI.esc(c.industry)}</div><button class="btn ${c.id === companyId ? "btn-g" : "btn-p"} btn-sm" data-sw="${c.id}">${c.id === companyId ? "Active" : "Switch →"}</button></div>`).join("");
   document.querySelectorAll("[data-sw]").forEach((b) => { b.onclick = () => setCompanyId(b.dataset.sw); });
+  
+  async function loadProducts() {
+    const prods = await NexoraDB.fetchProducts(companyId);
+    document.getElementById("prodList").innerHTML = prods.map((p) => `<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--border)"><div><b>${NexusUI.esc(p.name)}</b> <span class="mode-pill">${NexusUI.esc(p.category || "General")}</span> · <b style="color:#10b981">${NexusUI.money(p.price)}</b><div style="font-size:12px;color:var(--muted)">${NexusUI.esc(p.description || "")}</div></div><button class="btn btn-d btn-sm" data-del-pr="${p.id}">Delete</button></div>`).join("") || '<div class="empty">No products listed yet.</div>';
+    document.querySelectorAll("[data-del-pr]").forEach((b) => { b.onclick = async () => { await NexoraDB.deleteProduct(b.dataset.delPr); NexusUI.toast("Product removed"); loadProducts(); }; });
+  }
+  document.getElementById("prodForm").onsubmit = async (e) => {
+    e.preventDefault();
+    await NexoraDB.createProduct(companyId, { name: document.getElementById("prName").value, category: document.getElementById("prCat").value, price: document.getElementById("prPrice").value, description: document.getElementById("prDesc").value });
+    e.target.reset(); NexusUI.toast("Product added — AI will reference it automatically!"); loadProducts();
+  };
+
+  async function loadBlocked() {
+    const bl = await NexoraDB.fetchBlockedContacts(companyId);
+    document.getElementById("blockedList").innerHTML = bl.map((b) => `<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--border)"><div><span class="mode-pill">${NexusUI.esc(b.channel.toUpperCase())}</span> <b>${NexusUI.esc(b.contact_value)}</b></div><button class="btn btn-g btn-sm" data-unbl="${b.id}">Unblock</button></div>`).join("") || '<div class="empty">No blocked contacts.</div>';
+    document.querySelectorAll("[data-unbl]").forEach((b) => { b.onclick = async () => { await NexoraDB.unblockContact(b.dataset.unbl); NexusUI.toast("Contact unblocked"); loadBlocked(); }; });
+  }
+  loadProducts();
+  loadBlocked();
+
   document.getElementById("btnNewComp").onclick = async () => { const n = prompt("Workspace Name:"); if (!n?.trim()) return; const c = await NexoraDB.createCompany({ name: n.trim(), industry: "Universal", plan: "Pro" }); setCompanyId(c.id); };
 })();
 

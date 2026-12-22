@@ -82,3 +82,62 @@ body{font-family:'Inter',sans-serif;background:var(--bg);color:var(--text);min-h
 .toasts{position:fixed;bottom:18px;right:18px;display:flex;flex-direction:column;gap:8px;z-index:150}.toast{background:var(--elev);border:1px solid var(--border);padding:11px 16px;border-radius:12px;font-size:13px;font-weight:600}.toast.ok{border-left:4px solid #10b981}.toast.err{border-left:4px solid #ef4444}
 .empty{text-align:center;padding:28px 14px;color:var(--muted);font-size:13px}
 @media(max-width:1100px){.dash-grid,.grid-2{grid-template-columns:1fr}.kpi-row{grid-template-columns:repeat(2,1fr)}}
+
+
+/* === NexusCRM V7.2 Unified Theme, Collapsible Sidebar & Loading Animations === */
+.shell { transition: grid-template-columns .22s cubic-bezier(.16,1,.3,1); }
+.shell.side-hidden { grid-template-columns: 0px 1fr !important; }
+.shell.side-hidden .side { width: 0 !important; min-width: 0 !important; padding: 0 !important; overflow: hidden !important; border-right: none !important; opacity: 0; pointer-events: none; }
+.side { transition: width .22s ease, opacity .18s ease, padding .2s ease; }
+
+.side-add-btn {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  width: 100%; padding: 10px 12px; margin: 6px 0 12px;
+  border-radius: 11px; border: none; cursor: pointer;
+  background: linear-gradient(135deg, #6366f1, #7c3aed);
+  color: #fff; font-weight: 700; font-size: 13px; font-family: inherit;
+  box-shadow: 0 8px 18px -6px rgba(99,102,241,.45);
+  transition: transform .15s, filter .15s;
+}
+.side-add-btn:hover { filter: brightness(1.08); transform: translateY(-1px); }
+.side-add-btn:active { transform: scale(.97); }
+
+/* Fix select dropdown contrast in Dark & Light modes */
+select, option { background-color: var(--surface, #ffffff); color: var(--text, #0f172a); }
+[data-theme="dark"] select, [data-theme="dark"] option, body.dark select, body.dark option {
+  background-color: #161f33 !important; color: #f1f5f9 !important;
+}
+
+/* Loading Skeletons & Spinners */
+@keyframes nxShimmer { 0% { background-position: -400px 0; } 100% { background-position: 400px 0; } }
+.skel {
+  background: linear-gradient(90deg, var(--surface-2, #f1f5f9) 25%, var(--border, #e2e8f0) 50%, var(--surface-2, #f1f5f9) 75%);
+  background-size: 800px 100%;
+  animation: nxShimmer 1.3s infinite linear;
+  border-radius: 8px; height: 16px; width: 100%;
+}
+[data-theme="dark"] .skel, body.dark .skel {
+  background: linear-gradient(90deg, #161f33 25%, #1f2a44 50%, #161f33 75%);
+  background-size: 800px 100%;
+}
+.nx-spin { display: inline-block; animation: nxSpin .75s linear infinite; }
+@keyframes nxSpin { to { transform: rotate(360deg); } }
+
+/* Page Boot Overlay (3-dot pulse) */
+.nx-boot-overlay {
+  position: fixed; inset: 0; z-index: 9999;
+  background: var(--bg, #f6f8fc);
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  transition: opacity .3s ease, visibility .3s ease;
+}
+.nx-boot-overlay.done { opacity: 0; visibility: hidden; pointer-events: none; }
+.nx-boot-dot {
+  width: 10px; height: 10px; border-radius: 50%; background: #6366f1;
+  animation: nxPulse .8s infinite ease-in-out alternate;
+}
+.nx-boot-dot:nth-child(2) { animation-delay: .15s; }
+.nx-boot-dot:nth-child(3) { animation-delay: .3s; }
+@keyframes nxPulse { from { transform: scale(.7); opacity: .4; } to { transform: scale(1.15); opacity: 1; } }
+
+/* Tabular numbers */
+.tnum { font-variant-numeric: tabular-nums; }

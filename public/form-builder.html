@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>NexusCRM · Form Builder</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,600;14..32,700;14..32,800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+<link rel="stylesheet" href="css/styles.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+.fb-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 18px;background:var(--surface);border-bottom:1px solid var(--border)}
+.fb-tabs{display:flex;gap:4px;padding:8px 18px 0;background:var(--surface);border-bottom:1px solid var(--border)}
+.fb-tab{padding:8px 14px;border-radius:10px 10px 0 0;font-size:12.5px;font-weight:600;color:var(--text-2);cursor:pointer;border:1px solid transparent;border-bottom:none}
+.fb-tab.on{background:var(--bg);color:var(--primary,#6366f1);border-color:var(--border);font-weight:700}
+.fb-grid{display:grid;grid-template-columns:250px 1fr 310px;height:calc(100vh - 165px);min-height:500px;overflow:hidden}
+.fb-col{background:var(--surface);overflow-y:auto;padding:12px}
+.fb-col.left{border-right:1px solid var(--border)}
+.fb-col.right{border-left:1px solid var(--border)}
+.fb-canvas-wrap{background:var(--bg);overflow-y:auto;padding:20px;display:flex;flex-direction:column;align-items:center}
+.fb-sheet{width:100%;max-width:680px;background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:20px 22px;transition:max-width .2s}
+.fb-sheet.mobile{max-width:390px}
+.pal-item{display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:9px;cursor:grab;border:1px solid transparent;font-size:12px;margin-bottom:3px}
+.pal-item:hover{background:var(--surface-2);border-color:var(--border)}
+.pal-ic{width:26px;height:26px;border-radius:7px;display:grid;place-items:center;font-size:11px;flex-shrink:0}
+.fgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;min-height:90px;padding:6px;border-radius:12px}
+.fgrid.over{background:rgba(99,102,241,.08);box-shadow:inset 0 0 0 2px #6366f1}
+.fcard{grid-column:span 2;border:1.5px solid var(--border);border-radius:11px;padding:11px;background:var(--surface);cursor:pointer}
+.fcard.half{grid-column:span 1}
+.fcard.sel{border-color:#6366f1;box-shadow:0 0 0 3px rgba(99,102,241,.14)}
+.embed-box{background:#0f172a;color:#e2e8f0;padding:12px;border-radius:10px;font-family:monospace;font-size:11.5px;white-space:pre-wrap;word-break:break-all}
+@media(max-width:1050px){.fb-grid{grid-template-columns:1fr;height:auto}}
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside id="appSidebar"></aside>
+  <div class="main">
+    <header id="appTopbar"></header>
+    <div class="fb-bar">
+      <select class="inp" id="formSelector" style="width:230px"></select>
+      <button class="btn btn-g btn-sm" id="btnNewForm"><i class="fas fa-plus"></i> New Form</button>
+      <button class="btn btn-g btn-sm" id="btnDelForm" title="Delete Form"><i class="fas fa-trash"></i></button>
+      <span class="mode-pill" id="formStatusPill">Draft</span>
+      <div style="margin-left:auto;display:flex;gap:6px;align-items:center">
+        <button class="btn btn-g btn-sm" id="btnDesk"><i class="fas fa-desktop"></i></button>
+        <button class="btn btn-g btn-sm" id="btnMob"><i class="fas fa-mobile-alt"></i></button>
+        <button class="btn btn-g btn-sm" id="btnSaveForm"><i class="fas fa-save"></i> Save</button>
+        <button class="btn btn-p btn-sm" id="btnPubForm"><i class="fas fa-rocket"></i> Publish & Share</button>
+      </div>
+    </div>
+
+    <div class="fb-tabs">
+      <div class="fb-tab on" data-t="builder"><i class="fas fa-pen-ruler"></i> Builder</div>
+      <div class="fb-tab" data-t="preview"><i class="fas fa-eye"></i> Live Preview</div>
+      <div class="fb-tab" data-t="submissions"><i class="fas fa-inbox"></i> Submissions <span id="subCnt" style="margin-left:4px;font-size:11px">0</span></div>
+      <div class="fb-tab" data-t="settings"><i class="fas fa-sliders-h"></i> Pipeline & Embed</div>
+    </div>
+
+    <!-- BUILDER -->
+    <div class="fb-grid" id="v-builder">
+      <div class="fb-col left">
+        <div style="font-size:11px;font-weight:800;text-transform:uppercase;color:var(--text-3);margin-bottom:8px">Drag or Click to Add</div>
+        <div id="palette"></div>
+      </div>
+      <div class="fb-canvas-wrap">
+        <div style="display:flex;gap:6px;margin-bottom:12px;width:100%;max-width:680px;align-items:center;flex-wrap:wrap">
+          <div id="stepPills" style="display:flex;gap:6px;flex-wrap:wrap"></div>
+          <button class="btn btn-g btn-sm" id="btnAddStep"><i class="fas fa-plus"></i> Add Step</button>
+        </div>
+        <div class="fb-sheet" id="fbSheet">
+          <h2 id="cTitle" style="font-size:18px;font-weight:800"></h2>
+          <p id="cDesc" style="font-size:12.5px;color:var(--text-2);margin:4px 0 14px"></p>
+          <div class="fgrid" id="fieldsGrid"></div>
+        </div>
+      </div>
+      <div class="fb-col right" id="inspector"></div>
+    </div>
+
+    <!-- PREVIEW -->
+    <div id="v-preview" style="display:none;padding:24px;overflow-y:auto;height:calc(100vh - 165px)">
+      <div class="fb-sheet" id="livePreviewBox" style="margin:0 auto"></div>
+    </div>
+
+    <!-- SUBMISSIONS -->
+    <div id="v-submissions" style="display:none;padding:20px;overflow-y:auto;height:calc(100vh - 165px)">
+      <div class="card">
+        <div class="card-h"><h3>Form Submissions</h3><button class="btn btn-g btn-sm" id="btnRefreshSubs"><i class="fas fa-sync"></i> Refresh</button></div>
+        <table class="tbl"><thead><tr><th>Date</th><th>Name</th><th>Phone</th><th>Email</th><th>Budget</th></tr></thead><tbody id="subsTbody"></tbody></table>
+      </div>
+    </div>
+
+    <!-- SETTINGS & EMBED -->
+    <div id="v-settings" style="display:none;padding:20px;overflow-y:auto;height:calc(100vh - 165px)">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;max-width:980px">
+        <div class="card" style="display:grid;gap:10px">
+          <h3>Form & CRM Pipeline Target</h3>
+          <div><label class="lbl">Form Title</label><input class="inp" id="sTitle"></div>
+          <div><label class="lbl">Description</label><textarea class="inp" id="sDesc" rows="2"></textarea></div>
+          <div><label class="lbl">Target Pipeline (Leads land here)</label><select class="inp" id="sPipe"></select></div>
+          <div><label class="lbl">Target Stage</label><select class="inp" id="sStage"></select></div>
+          <div><label class="lbl">Submit Button Label</label><input class="inp" id="sBtn" value="Submit"></div>
+          <div><label class="lbl">Success Message</label><input class="inp" id="sMsg" value="Thank you! We will contact you shortly."></div>
+        </div>
+        <div class="card" style="display:grid;gap:10px;align-content:start">
+          <h3>Shareable Link & Embed Code</h3>
+          <div><label class="lbl">Direct Public URL</label><div style="display:flex;gap:6px"><input class="inp" id="sUrl" readonly><button class="btn btn-p btn-sm" id="btnCopyUrl">Copy</button></div></div>
+          <div><label class="lbl">Website Iframe Embed</label><div class="embed-box" id="sEmbed"></div><button class="btn btn-g btn-sm" id="btnCopyEmbed" style="margin-top:6px"><i class="fas fa-copy"></i> Copy Embed</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="js/config.js"></script>
+<script src="js/db.js"></script>
+<script src="js/layout.js"></script>
+<script>
+(async function(){
+  const ctx = await NexusUI.bootPage("form-builder", "Form Builder");
+  const cid = ctx.companyId;
+  const esc = NexusUI.esc;
+
+  const PALETTE = [
+    { cat:"CRM Contact", col:"#6366f1", items:[
+      { type:"text", label:"Full Name", ic:"fa-user", crm:"name", ph:"e.g. Rahul Sharma" },
+      { type:"tel", label:"Phone / WhatsApp", ic:"fa-phone", crm:"phone", ph:"+91 9876543210" },
+      { type:"email", label:"Email Address", ic:"fa-envelope", crm:"email", ph:"name@company.com" },
+      { type:"text", label:"Company", ic:"fa-building", crm:"company", ph:"Company name" },
+      { type:"textarea", label:"Message / Notes", ic:"fa-comment", crm:"notes", ph:"Requirements..." }
+    ]},
+    { cat:"Deal & Choice", col:"#10b981", items:[
+      { type:"number", label:"Budget (₹)", ic:"fa-indian-rupee-sign", crm:"amount", ph:"50000" },
+      { type:"select", label:"Dropdown", ic:"fa-caret-square-down", crm:"", opts:["Option 1","Option 2","Option 3"] },
+      { type:"radio", label:"Radio Choice", ic:"fa-dot-circle", crm:"", opts:["Yes","No"] },
+      { type:"checkbox", label:"Checkboxes", ic:"fa-check-square", crm:"", opts:["Demo","Pricing"] },
+      { type:"date", label:"Date Picker", ic:"fa-calendar", crm:"" }
+    ]}
+  ];
+
+  let [forms, pipes, stages] = await Promise.all([
+    NexoraDB.fetchForms(cid),
+    NexoraDB.fetchPipelines(cid),
+    NexoraDB.fetchStages(cid)
+  ]);
+
+  function defaultSchema() {
+    return {
+      id: null, name: "Lead Capture Form", description: "Fill out this quick form and our team will reach out.",
+      pipeline_id: pipes[0]?.id || null, stage_id: null, status: "draft",
+      settings: { btnText: "Submit Lead", successMsg: "Thank you! Our team will contact you shortly.", steps: [
+        { id: "st_1", title: "Contact Info", fields: [
+          { id: "f1", type: "text", label: "Full Name", crm: "name", ph: "Your name", required: true, width: "half", opts: [] },
+          { id: "f2", type: "tel", label: "WhatsApp / Phone", crm: "phone", ph: "+91 ...", required: true, width: "half", opts: [] },
+          { id: "f3", type: "email", label: "Email", crm: "email", ph: "you@company.com", required: false, width: "full", opts: [] },
+          { id: "f4", type: "textarea", label: "Message", crm: "notes", ph: "How can we help?", required: false, width: "full", opts: [] }
+        ]}
+      ]}
+    };
+  }
+
+  let curForm = null;
+  let activeStepId = null;
+  let selFieldId = null;
+  let curTab = "builder";
+  let isMobile = false;
+
+  function loadFormObj(f) {
+    const base = defaultSchema();
+    curForm = f ? {
+      ...base, ...f,
+      settings: (f.settings && Array.isArray(f.settings.steps) && f.settings.steps.length)
+        ? f.settings
+        : { ...base.settings, steps: [{ id: "st_1", title: "Step 1", fields: Array.isArray(f.fields) && f.fields.length ? f.fields : base.settings.steps[0].fields }] }
+    } : base;
+    activeStepId = curForm.settings.steps[0].id;
+    selFieldId = curForm.settings.steps[0].fields[0]?.id || null;
+  }
+
+  loadFormObj(forms[0] || null);
+
+  function getStep() { return curForm.settings.steps.find(s => s.id === activeStepId) || curForm.settings.steps[0]; }
+  function getField(id) { for (const s of curForm.settings.steps) { const f = s.fields.find(x => x.id === id); if (f) return { f, s }; } return null; }
+
+  function renderSelector() {
+    const sel = document.getElementById("formSelector");
+    sel.innerHTML = forms.map(f => `<option value="${f.id}" ${curForm.id === f.id ? "selected" : ""}>${esc(f.name)}</option>`).join("") || `<option value="">Unsaved New Form</option>`;
+    const pill = document.getElementById("formStatusPill");
+    pill.textContent = curForm.status === "live" ? "Live" : "Draft";
+    pill.className = "mode-pill " + (curForm.status === "live" ? "live" : "demo");
+  }
+
+  function renderPalette() {
+    document.getElementById("palette").innerHTML = PALETTE.map(g => `
+      <div style="font-size:10.5px;font-weight:800;color:var(--text-3);margin:10px 0 5px;text-transform:uppercase">${g.cat}</div>
+      ${g.items.map((it, i) => `
+        <div class="pal-item" draggable="true" data-g="${g.cat}" data-i="${i}">
+          <span class="pal-ic" style="background:${g.col}1a;color:${g.col}"><i class="fas ${it.ic}"></i></span>
+          <span><strong>${esc(it.label)}</strong></span>
+        </div>`).join("")}
+    `).join("");
+    document.querySelectorAll(".pal-item").forEach(el => {
+      const grp = PALETTE.find(g => g.cat === el.dataset.g);
+      const it = grp.items[+el.dataset.i];
+      const addIt = () => {
+        const nf = { id: "f_" + Date.now(), type: it.type, label: it.label, crm: it.crm || "", ph: it.ph || "", required: false, width: it.type === "textarea" ? "full" : "half", opts: it.opts ? [...it.opts] : [] };
+        getStep().fields.push(nf);
+        selFieldId = nf.id;
+        renderAll();
+      };
+      el.onclick = addIt;
+      el.ondragstart = (e) => e.dataTransfer.setData("text/plain", JSON.stringify(it));
+    });
+  }
+
+  function renderCanvas() {
+    document.getElementById("fbSheet").classList.toggle("mobile", isMobile);
+    document.getElementById("cTitle").textContent = curForm.name;
+    document.getElementById("cDesc").textContent = curForm.description || "";
+    document.getElementById("stepPills").innerHTML = curForm.settings.steps.map((s, i) =>
+      `<button class="btn ${s.id === activeStepId ? "btn-p" : "btn-g"} btn-sm" data-st="${s.id}">Step ${i + 1}: ${esc(s.title)}</button>`
+    ).join("");
+    document.querySelectorAll("[data-st]").forEach(b => b.onclick = () => { activeStepId = b.dataset.st; selFieldId = getStep().fields[0]?.id || null; renderAll(); });
+
+    const st = getStep();
+    const grid = document.getElementById("fieldsGrid");
+    grid.innerHTML = st.fields.length ? st.fields.map(f => `
+      <div class="fcard ${f.width === "half" ? "half" : ""} ${f.id === selFieldId ? "sel" : ""}" data-fid="${f.id}">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px">
+          <span style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--text-3)">${esc(f.type)} ${f.crm ? "· CRM:" + esc(f.crm) : ""} ${f.required ? "<span style='color:#ef4444'>*</span>" : ""}</span>
+          <div style="display:flex;gap:4px">
+            <button class="btn btn-g btn-sm" style="padding:2px 6px" data-wid="${f.id}" title="Half/Full"><i class="fas fa-columns"></i></button>
+            <button class="btn btn-g btn-sm" style="padding:2px 6px;color:#ef4444" data-del="${f.id}" title="Delete"><i class="fas fa-trash"></i></button>
+          </div>
+        </div>
+        <div style="font-size:12.5px;font-weight:600;margin-bottom:4px">${esc(f.label)}</div>
+        <div class="inp" style="opacity:.65;pointer-events:none;font-size:12px">${esc(f.ph || (f.opts && f.opts[0]) || "Input...")}</div>
+      </div>`).join("") : `<div style="grid-column:1/-1;text-align:center;padding:30px;color:var(--text-3);border:1.5px dashed var(--border);border-radius:10px">Click or drag fields from the left panel</div>`;
+
+    grid.ondragover = (e) => { e.preventDefault(); grid.classList.add("over"); };
+    grid.ondragleave = () => grid.classList.remove("over");
+    grid.ondrop = (e) => {
+      e.preventDefault(); grid.classList.remove("over");
+      try {
+        const it = JSON.parse(e.dataTransfer.getData("text/plain"));
+        const nf = { id: "f_" + Date.now(), type: it.type, label: it.label, crm: it.crm || "", ph: it.ph || "", required: false, width: it.type === "textarea" ? "full" : "half", opts: it.opts ? [...it.opts] : [] };
+        st.fields.push(nf); selFieldId = nf.id; renderAll();
+      } catch {}
+    };
+
+    document.querySelectorAll("[data-fid]").forEach(el => el.onclick = (e) => { if (e.target.closest("button")) return; selFieldId = el.dataset.fid; renderAll(); });
+    document.querySelectorAll("[data-wid]").forEach(b => b.onclick = () => { const r = getField(b.dataset.wid); if (r) { r.f.width = r.f.width === "half" ? "full" : "half"; renderAll(); } });
+    document.querySelectorAll("[data-del]").forEach(b => b.onclick = () => { const r = getField(b.dataset.del); if (r) { r.s.fields = r.s.fields.filter(x => x.id !== r.f.id); selFieldId = null; renderAll(); } });
+  }
+
+  function renderInspector() {
+    const box = document.getElementById("inspector");
+    const r = selFieldId ? getField(selFieldId) : null;
+    if (!r) { box.innerHTML = `<div style="text-align:center;padding:40px 10px;color:var(--text-3);font-size:12.5px">Select a field to edit its properties & CRM mapping.</div>`; return; }
+    const f = r.f;
+    box.innerHTML = `
+      <h3 style="font-size:13.5px;font-weight:800;margin-bottom:12px">Field Inspector</h3>
+      <div style="display:grid;gap:10px">
+        <div><label class="lbl">Label</label><input class="inp" id="iLbl" value="${esc(f.label)}"></div>
+        <div><label class="lbl">Placeholder</label><input class="inp" id="iPh" value="${esc(f.ph || "")}"></div>
+        <div><label class="lbl">CRM Mapping</label>
+          <select class="inp" id="iCrm">
+            ${["","name","phone","email","company","amount","notes"].map(v => `<option value="${v}" ${f.crm === v ? "selected" : ""}>${v || "— Not mapped —"}</option>`).join("")}
+          </select>
+        </div>
+        <div><label class="lbl">Width</label>
+          <select class="inp" id="iWid"><option value="half" ${f.width === "half" ? "selected" : ""}>Half</option><option value="full" ${f.width === "full" ? "selected" : ""}>Full</option></select>
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;cursor:pointer"><input type="checkbox" id="iReq" ${f.required ? "checked" : ""}> Required field</label>
+        ${["select","radio","checkbox"].includes(f.type) ? `<div><label class="lbl">Options (comma separated)</label><input class="inp" id="iOpts" value="${esc((f.opts || []).join(", "))}"></div>` : ""}
+      </div>`;
+    document.getElementById("iLbl").oninput = (e) => { f.label = e.target.value; renderCanvas(); };
+    document.getElementById("iPh").oninput = (e) => { f.ph = e.target.value; renderCanvas(); };
+    document.getElementById("iCrm").onchange = (e) => { f.crm = e.target.value; renderCanvas(); };
+    document.getElementById("iWid").onchange = (e) => { f.width = e.target.value; renderCanvas(); };
+    document.getElementById("iReq").onchange = (e) => { f.required = e.target.checked; renderCanvas(); };
+    const io = document.getElementById("iOpts");
+    if (io) io.oninput = (e) => { f.opts = e.target.value.split(",").map(x => x.trim()).filter(Boolean); renderCanvas(); };
+  }
+
+  function renderSettings() {
+    document.getElementById("sTitle").value = curForm.name || "";
+    document.getElementById("sDesc").value = curForm.description || "";
+    document.getElementById("sBtn").value = curForm.settings.btnText || "Submit";
+    document.getElementById("sMsg").value = curForm.settings.successMsg || "Thank you!";
+    const pSel = document.getElementById("sPipe");
+    pSel.innerHTML = pipes.map(p => `<option value="${p.id}" ${curForm.pipeline_id === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("");
+    const syncSt = () => {
+      const pid = pSel.value;
+      const stList = stages.filter(s => s.pipeline_id === pid).sort((a,b) => (a.position||0) - (b.position||0));
+      document.getElementById("sStage").innerHTML = stList.map(s => `<option value="${s.id}" ${curForm.stage_id === s.id ? "selected" : ""}>${esc(s.name)}</option>`).join("");
+    };
+    pSel.onchange = () => { curForm.pipeline_id = pSel.value; syncSt(); curForm.stage_id = document.getElementById("sStage").value || null; };
+    syncSt();
+    document.getElementById("sStage").onchange = (e) => curForm.stage_id = e.target.value;
+
+    const url = curForm.id ? `${location.origin}/form?id=${curForm.id}` : "Save form first to generate live URL";
+    document.getElementById("sUrl").value = url;
+    document.getElementById("sEmbed").textContent = curForm.id
+      ? `<iframe src="${url}" style="width:100%;min-height:600px;border:0;border-radius:14px"></iframe>`
+      : "Save form first to generate embed code.";
+  }
+
+  function renderPreview() {
+    const box = document.getElementById("livePreviewBox");
+    const allF = curForm.settings.steps.flatMap(s => s.fields);
+    box.innerHTML = `
+      <h2 style="font-size:20px;font-weight:800;margin-bottom:4px">${esc(curForm.name)}</h2>
+      <p style="font-size:13px;color:var(--text-2);margin-bottom:16px">${esc(curForm.description || "")}</p>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+        ${allF.map(f => `<div style="grid-column:${f.width === "half" ? "span 1" : "span 2"}"><label class="lbl">${esc(f.label)} ${f.required ? "*" : ""}</label>${
+          f.type === "textarea" ? `<textarea class="inp" placeholder="${esc(f.ph||"")}"></textarea>` :
+          f.type === "select" ? `<select class="inp">${(f.opts||[]).map(o=>`<option>${esc(o)}</option>`).join("")}</select>` :
+          `<input class="inp" type="${f.type}" placeholder="${esc(f.ph||"")}">`
+        }</div>`).join("")}
+      </div>
+      <button class="btn btn-p" style="margin-top:16px" onclick="NexusUI.toast('Preview looks great! Publish to accept live leads.')">${esc(curForm.settings.btnText || "Submit")}</button>`;
+  }
+
+  async function renderSubs() {
+    const tb = document.getElementById("subsTbody");
+    if (!curForm.id) { tb.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-3)">Save form to view submissions.</td></tr>`; return; }
+    tb.innerHTML = NexusUI.skeletonRows(3, 5);
+    const subs = await NexoraDB.fetchFormSubmissions(curForm.id);
+    document.getElementById("subCnt").textContent = subs.length;
+    tb.innerHTML = subs.length ? subs.map(s => {
+      const p = s.payload || {};
+      return `<tr><td>${NexusUI.fmtTime(s.created_at)}</td><td><strong>${esc(p.name || "—")}</strong></td><td>${esc(p.phone || "—")}</td><td>${esc(p.email || "—")}</td><td>${NexusUI.money(p.amount || 0)}</td></tr>`;
+    }).join("") : `<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-3)">No submissions yet.</td></tr>`;
+  }
+
+  function renderAll() {
+    renderSelector(); renderPalette(); renderCanvas(); renderInspector(); renderSettings();
+    if (curTab === "preview") renderPreview();
+    if (curTab === "submissions") renderSubs();
+  }
+
+  async function saveCurrent(publish = false) {
+    const btn = document.getElementById(publish ? "btnPubForm" : "btnSaveForm");
+    NexusUI.setBtnLoading(btn, true, publish ? "Publishing..." : "Saving...");
+    try {
+      curForm.name = document.getElementById("sTitle").value.trim() || curForm.name || "Untitled Form";
+      curForm.description = document.getElementById("sDesc").value.trim();
+      curForm.pipeline_id = document.getElementById("sPipe").value || curForm.pipeline_id;
+      curForm.stage_id = document.getElementById("sStage").value || curForm.stage_id;
+      curForm.settings.btnText = document.getElementById("sBtn").value.trim() || "Submit";
+      curForm.settings.successMsg = document.getElementById("sMsg").value.trim();
+      if (publish) curForm.status = "live";
+      const flatFields = curForm.settings.steps.flatMap(s => s.fields);
+      const saved = await NexoraDB.saveForm(cid, {
+        id: curForm.id, name: curForm.name, description: curForm.description,
+        pipeline_id: curForm.pipeline_id, stage_id: curForm.stage_id,
+        status: curForm.status, fields: flatFields, settings: curForm.settings
+      });
+      if (saved) curForm.id = saved.id;
+      forms = await NexoraDB.fetchForms(cid);
+      renderAll();
+      NexusUI.toast(publish ? "Form published! Share link is ready in Pipeline & Embed." : "Form saved to Supabase!");
+    } catch (err) { NexusUI.toast("Save failed: " + err.message, "err"); }
+    NexusUI.setBtnLoading(btn, false);
+  }
+
+  document.getElementById("btnSaveForm").onclick = () => saveCurrent(false);
+  document.getElementById("btnPubForm").onclick = () => saveCurrent(true);
+  document.getElementById("btnNewForm").onclick = () => { loadFormObj(null); renderAll(); NexusUI.toast("New blank form ready."); };
+  document.getElementById("btnDelForm").onclick = async () => {
+    if (!curForm.id || !confirm("Delete this form?")) return;
+    await NexoraDB.deleteForm(curForm.id);
+    forms = await NexoraDB.fetchForms(cid);
+    loadFormObj(forms[0] || null);
+    renderAll();
+    NexusUI.toast("Form deleted.");
+  };
+  document.getElementById("formSelector").onchange = (e) => { loadFormObj(forms.find(f => f.id === e.target.value)); renderAll(); };
+  document.getElementById("btnAddStep").onclick = () => {
+    const ns = { id: "st_" + Date.now(), title: "Step " + (curForm.settings.steps.length + 1), fields: [] };
+    curForm.settings.steps.push(ns); activeStepId = ns.id; selFieldId = null; renderAll();
+  };
+  document.getElementById("btnDesk").onclick = () => { isMobile = false; renderCanvas(); };
+  document.getElementById("btnMob").onclick = () => { isMobile = true; renderCanvas(); };
+  document.getElementById("btnRefreshSubs").onclick = renderSubs;
+  document.getElementById("btnCopyUrl").onclick = () => { navigator.clipboard.writeText(document.getElementById("sUrl").value); NexusUI.toast("Form URL copied!"); };
+  document.getElementById("btnCopyEmbed").onclick = () => { navigator.clipboard.writeText(document.getElementById("sEmbed").textContent); NexusUI.toast("Embed code copied!"); };
+
+  document.querySelectorAll(".fb-tab").forEach(t => t.onclick = () => {
+    curTab = t.dataset.t;
+    document.querySelectorAll(".fb-tab").forEach(x => x.classList.toggle("on", x.dataset.t === curTab));
+    ["builder","preview","submissions","settings"].forEach(k => document.getElementById("v-" + k).style.display = k === curTab ? (k === "builder" ? "grid" : "block") : "none");
+    if (curTab === "preview") renderPreview();
+    if (curTab === "submissions") renderSubs();
+  });
+
+  renderAll();
+})();
+</script>
+</body>
+</html>

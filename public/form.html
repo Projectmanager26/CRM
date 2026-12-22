@@ -1,7 +1,93 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>NexusCRM · Inquiry Form</title>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet"><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:'Inter',sans-serif;background:#f1f5f9;color:#0f172a;min-height:100vh;display:grid;place-items:center;padding:18px}.card{width:100%;max-width:460px;background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:26px}label{display:block;font-size:12px;font-weight:600;margin:10px 0 5px}input{width:100%;padding:10px;border-radius:10px;border:1px solid #cbd5e1}button{width:100%;margin-top:16px;padding:11px;border:none;border-radius:10px;background:#6366f1;color:#fff;font-weight:700;cursor:pointer}</style>
-</head><body><div class="card"><h1 id="ft">Inquiry Form</h1><form id="pf"><label>Full Name *</label><input id="cn" required><label>Phone *</label><input id="cp" required><label>Email</label><input id="ce" type="email"><button type="submit">Submit</button></form></div>
-<script src="js/config.js"></script><script src="js/db.js"></script>
-<script>(async()=>{NexoraDB.init();const p=new URLSearchParams(location.search),f=await NexoraDB.fetchFormById(p.get("form_id"));if(f)document.getElementById("ft").textContent=f.name;document.getElementById("pf").onsubmit=async e=>{e.preventDefault();const cid=f?.company_id||(await NexoraDB.fetchCompanies())[0]?.id;const lead=await NexoraDB.createLead(cid,{name:document.getElementById("cn").value,phone:document.getElementById("cp").value,email:document.getElementById("ce").value,source:f?.name||"Web Form"});fetch("/api/trigger-workflow",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({companyId:cid,triggerType:"new_lead",leadId:lead.id,leadName:lead.name})}).catch(()=>{});alert("Thank you! Inquiry received.");e.target.reset();};})();</script></body></html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>NexusCRM · Form</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:'Inter',sans-serif;background:#f6f8fc;color:#0f172a;min-height:100vh;display:grid;place-items:center;padding:18px}
+.card{width:100%;max-width:560px;background:#fff;border:1px solid #e5eaf2;border-radius:18px;padding:28px;box-shadow:0 14px 34px -12px rgba(15,23,42,.12)}
+h1{font-size:21px;font-weight:800;margin-bottom:6px}
+.desc{font-size:13px;color:#475569;margin-bottom:20px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.fg{grid-column:span 2}.fg.half{grid-column:span 1}
+label{display:block;font-size:12px;font-weight:700;margin-bottom:5px;color:#334155}
+input,select,textarea{width:100%;padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;font-family:inherit;font-size:13.5px;outline:none}
+input:focus,select:focus,textarea:focus{border-color:#6366f1;box-shadow:0 0 0 3px rgba(99,102,241,.14)}
+button{margin-top:18px;width:100%;padding:12px;border:none;border-radius:11px;background:linear-gradient(135deg,#6366f1,#7c3aed);color:#fff;font-size:14px;font-weight:700;cursor:pointer}
+button:disabled{opacity:.6;cursor:wait}
+@media(max-width:520px){.fg.half{grid-column:span 2}}
+</style>
+</head>
+<body>
+<div class="card" id="app"><p style="color:#64748b;font-size:13px">Loading form...</p></div>
+<script src="js/config.js"></script>
+<script src="js/db.js"></script>
+<script>
+(async function(){
+  NexoraDB.init();
+  const params = new URLSearchParams(location.search);
+  const fid = params.get("id");
+  const app = document.getElementById("app");
+  if (!fid) { app.innerHTML = "<h1>Form not found</h1><p class='desc'>Missing form ID in URL.</p>"; return; }
+  const form = await NexoraDB.fetchFormById(fid);
+  if (!form) { app.innerHTML = "<h1>Form not found</h1><p class='desc'>This form may have been removed.</p>"; return; }
+
+  const steps = (form.settings && Array.isArray(form.settings.steps) && form.settings.steps.length) ? form.settings.steps : [{ title: "Details", fields: form.fields || [] }];
+  const fields = steps.flatMap(s => s.fields || []);
+  const esc = s => String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+
+  app.innerHTML = `
+    <h1>${esc(form.name)}</h1>
+    <p class="desc">${esc(form.description || "")}</p>
+    <form id="pubForm">
+      <div class="grid">
+        ${fields.map(f => `<div class="fg ${f.width === "half" ? "half" : ""}">
+          <label>${esc(f.label)} ${f.required ? "<span style='color:#ef4444'>*</span>" : ""}</label>
+          ${f.type === "textarea" ? `<textarea name="${f.id}" ${f.required?"required":""} placeholder="${esc(f.ph||"")}" rows="3"></textarea>` :
+            f.type === "select" ? `<select name="${f.id}" ${f.required?"required":""}>${(f.opts||[]).map(o=>`<option>${esc(o)}</option>`).join("")}</select>` :
+            `<input type="${f.type||"text"}" name="${f.id}" ${f.required?"required":""} placeholder="${esc(f.ph||"")}">`}
+        </div>`).join("")}
+      </div>
+      <button type="submit" id="subBtn">${esc(form.settings?.btnText || "Submit")}</button>
+    </form>`;
+
+  document.getElementById("pubForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById("subBtn");
+    btn.disabled = true; btn.textContent = "Submitting...";
+    const fd = new FormData(e.target);
+    const payload = {};
+    let name = "Form Lead", phone = "", email = "", amount = 0, notes = "";
+    fields.forEach(f => {
+      const v = String(fd.get(f.id) || "").trim();
+      payload[f.crm || f.label] = v;
+      if (f.crm === "name" && v) name = v;
+      if (f.crm === "phone") phone = v;
+      if (f.crm === "email") email = v;
+      if (f.crm === "amount") amount = Number(v || 0);
+      if (f.crm === "notes") notes = v;
+    });
+    try {
+      let stageId = form.stage_id;
+      if (!stageId && form.pipeline_id) {
+        const sts = await NexoraDB.fetchStages(form.company_id);
+        stageId = sts.filter(s => s.pipeline_id === form.pipeline_id).sort((a,b)=>(a.position||0)-(b.position||0))[0]?.id || null;
+      }
+      const lead = await NexoraDB.createLead(form.company_id, {
+        pipeline_id: form.pipeline_id || null, stage_id: stageId,
+        name, phone, email, deal_value: amount, source: "Form: " + form.name, notes
+      });
+      await NexoraDB.saveFormSubmission(form.company_id, { form_id: form.id, lead_id: lead?.id || null, payload });
+      app.innerHTML = `<div style="text-align:center;padding:24px 0"><div style="font-size:42px;color:#10b981;margin-bottom:10px">✓</div><h1>Submitted!</h1><p class="desc">${esc(form.settings?.successMsg || "Thank you! Our team will contact you shortly.")}</p></div>`;
+    } catch (err) {
+      alert("Submission error: " + err.message);
+      btn.disabled = false; btn.textContent = form.settings?.btnText || "Submit";
+    }
+  };
+})();
+</script>
+</body>
+</html>

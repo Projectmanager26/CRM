@@ -205,10 +205,17 @@ async function generateAiReply({ companyId, channel = "whatsapp", lead = {}, inq
     historyText = recent.reverse().map((m) => `${m.direction === "inbound" ? "Customer" : "Assistant"}: ${m.body}`).join("\n");
   }
 
+  const products = await sbGet(`nexora_products?company_id=eq.${encodeURIComponent(companyId)}&order=created_at.desc&limit=50`);
+  const productCatalogText = products.length
+    ? products.map((p, i) => `${i + 1}) ${p.name} (${p.category || "General"}) - ₹${Number(p.price || 0).toLocaleString("en-IN")}${p.description ? ": " + p.description : ""}`).join("\n")
+    : "No products listed yet.";
+
   const sys = `You are the AI CRM Assistant for ${s?.ai_business_name || "NexusCRM"}. Channel: ${channel.toUpperCase()}. Tone: ${s?.ai_tone || "Helpful and concise"}.
-Knowledge Base: ${s?.ai_knowledge_base || ""}
+Listed Products & Pricing (ALWAYS reference accurately when asked):
+${productCatalogText}
+Additional Knowledge Base: ${s?.ai_knowledge_base || ""}
 Variables: ${JSON.stringify(dynamicVars)}
-Lead: ${lead.name || "Customer"}, Product: ${lead.product_name || "General"}.
+Lead: ${lead.name || "Customer"}, Product Interest: ${lead.product_name || "General"}.
 Keep WhatsApp replies concise (1-3 sentences, plain text) and directly answer the customer's question.`;
 
   const usr = [historyText ? `Recent chat history:\n${historyText}` : "", customerMessage ? `Customer wrote: "${customerMessage}". Reply directly.` : `Write a personalized ${channel} follow-up for ${lead.name || "this lead"}.`].filter(Boolean).join("\n\n");
@@ -234,7 +241,17 @@ async function createNotification(companyId, { icon = "fa-bell", color = "#6366f
   return sbPost("nexora_notifications", { company_id: companyId, icon, color, text, is_read: false });
 }
 
+
+async function isBlockedContact(companyId, channel, value) {
+  if (!companyId || !value) return false;
+  const clean = channel === "email" ? String(value).trim().toLowerCase() : String(value).replace(/[^0-9]/g, "").slice(-10);
+  if (!clean) return false;
+  const rows = await sbGet(`nexora_blocked_contacts?company_id=eq.${encodeURIComponent(companyId)}&channel=eq.${encodeURIComponent(channel)}&contact_value=ilike.*${encodeURIComponent(clean)}*&limit=1`);
+  return rows.length > 0;
+}
+
 module.exports = {
+  isBlockedContact,
   getSupabaseEnv, sbHeaders, sbGetDetailed, sbGet, sbPost, sbPatch, sbDelete,
   fetchCompanySettings, resolveWabaConfig,
   sendWhatsAppMessage, sendEmailMessage, generateAiReply, createNotification

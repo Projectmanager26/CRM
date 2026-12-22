@@ -1,5 +1,5 @@
 const { ImapFlow } = require("imapflow");
-const { sbGet, sbPost, fetchCompanySettings, createNotification } = require("./_db");
+const { sbGet, sbPost, fetchCompanySettings, createNotification, isBlockedContact } = require("./_db");
 
 function extractText(rawBuf) {
   const raw = rawBuf ? rawBuf.toString("utf8") : "";
@@ -29,6 +29,7 @@ module.exports = async function handler(req, res) {
             const fromObj = msg.envelope?.from?.[0];
             const fromEmail = String(fromObj?.address || "").trim().toLowerCase();
             if (!fromEmail || fromEmail === user.toLowerCase()) continue;
+            if (await isBlockedContact(companyId, 'email', fromEmail)) continue;
             const extId = `gmail:${msg.envelope?.messageId || msg.uid}`;
             const dup = await sbGet(`nexora_messages?company_id=eq.${companyId}&external_id=eq.${encodeURIComponent(extId)}&limit=1`);
             if (dup.length) continue;

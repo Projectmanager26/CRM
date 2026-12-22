@@ -21,7 +21,7 @@
 <div class="inbox">
   <div class="inb-list"><div class="inb-scroll" id="convList"></div></div>
   <div class="inb-chat">
-    <div class="chat-head"><div><h4 id="chatName">Select a lead</h4><p id="chatSub" style="font-size:11px;color:var(--muted)"></p></div></div>
+    <div class="chat-head"><div><h4 id="chatName">Select a lead</h4><p id="chatSub" style="font-size:11px;color:var(--muted)"></p></div><div style="display:flex;gap:8px;align-items:center" id="mailActions"></div></div>
     <div class="chat-body" id="chatBody"></div>
     <form class="chat-compose" id="chatForm">
       <div style="display:flex;gap:8px"><input class="inp" id="chatSubject" placeholder="Subject…" required><button type="button" class="btn btn-p btn-sm" id="btnAiDraft"><i class="fas fa-wand-magic-sparkles"></i> AI Draft</button></div>
@@ -40,12 +40,15 @@
   if (!companyId) return;
   let leads = [], activeId = null;
   async function load() {
-    leads = (await NexoraDB.fetchLeads(companyId)).filter((l) => l.email);
+    leads = (await NexoraDB.fetchLeads(companyId)).filter((l) => l.email && !l.is_hidden);
     if (!activeId && leads.length) activeId = leads[0].id;
     document.getElementById("convList").innerHTML = leads.map((l) => `<div class="conv ${l.id === activeId ? "on" : ""}" data-id="${l.id}"><strong>${NexusUI.esc(l.name)}</strong><div style="font-size:11px;color:var(--muted)">${NexusUI.esc(l.email)}</div></div>`).join("") || '<div class="empty">No leads with email.</div>';
     document.querySelectorAll(".conv").forEach((el) => { el.onclick = () => { activeId = el.dataset.id; load(); }; });
     const l = leads.find((x) => x.id === activeId); if (!l) return;
     document.getElementById("chatName").textContent = l.name; document.getElementById("chatSub").textContent = l.email;
+    document.getElementById("mailActions").innerHTML = `<button class="btn btn-g btn-sm" id="btnHideMail"><i class="fas fa-eye-slash"></i> Hide</button><button class="btn btn-d btn-sm" id="btnBlockMail"><i class="fas fa-ban"></i> Block</button>`;
+    document.getElementById("btnHideMail").onclick = () => window.nxHideContact("lead", l.id);
+    document.getElementById("btnBlockMail").onclick = () => window.nxBlockContact(companyId, "email", l.email, "lead", l.id);
     const msgs = await NexoraDB.fetchMessages(l.id, null, "email");
     document.getElementById("chatBody").innerHTML = msgs.map((m) => `<div class="bubble ${m.direction === "inbound" ? "in" : "out"}">${m.subject ? `<b>${NexusUI.esc(m.subject)}</b><br>` : ""}${NexusUI.esc(m.body)}<span class="bt">${NexusUI.fmtTime(m.created_at)}</span></div>`).join("") || '<div class="empty">No emails yet.</div>';
   }
@@ -70,6 +73,24 @@
   };
   load();
 })();
+
+
+window.nxHideContact = async function(type, id) {
+  if (type === "lead") await NexoraDB.setLeadHidden(id, true);
+  else await NexoraDB.setInquiryHidden(id, true);
+  NexusUI.toast("Conversation hidden from inbox.");
+  location.reload();
+};
+window.nxBlockContact = async function(companyId, channel, value, type, id) {
+  if (!value || !confirm(`Block ${value}? Future ${channel} messages from them will be ignored.`)) return;
+  await NexoraDB.blockContact(companyId, { channel, contact_value: value });
+  if (id) {
+    if (type === "lead") await NexoraDB.setLeadHidden(id, true);
+    else await NexoraDB.setInquiryHidden(id, true);
+  }
+  NexusUI.toast(`${value} blocked permanently.`);
+  location.reload();
+};
 
 </script>
 </body>
