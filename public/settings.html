@@ -27,11 +27,11 @@
     <form id="wabaForm" class="fgrid">
       <div class="ff"><label>WABA Account ID (for Template Sync &amp; Approval)</label><input class="inp" id="wWabaId" placeholder="123456789012345"></div>
       <div class="ff"><label>Phone Number ID</label><input class="inp" id="wPhoneId" placeholder="987654321098765"></div>
-      <div class="ff"><label>Graph API Version</label><input class="inp" id="wVer" value="v26.0"></div>
+      <div class="ff"><label>Graph API Version</label><input class="inp" id="wVer" value="v27.0"></div>
       <div class="ff"><label>Webhook Verify Token</label><input class="inp" id="wVerify" value="nexora_verify_123"></div>
       <div class="ff full"><label>Permanent System User Access Token</label><input class="inp" type="password" id="wToken"></div>
       <div class="ff full"><div style="font-size:12px;color:var(--muted)">Meta Webhook Callback URL: <code id="wCb"></code></div></div>
-      <div class="ff full"><button type="submit" class="btn btn-wa" style="justify-self:start"><i class="fab fa-whatsapp"></i> Save Meta WABA Settings</button></div>
+      <div class="ff full"><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="submit" class="btn btn-wa"><i class="fab fa-whatsapp"></i> Save Meta WABA Settings</button><button type="button" class="btn btn-g" id="btnTestWaba"><i class="fas fa-plug"></i> Test WABA Connection</button></div></div>
     </form>
   </div>
 </div>
@@ -84,7 +84,7 @@
   const s = await NexoraDB.fetchSettings(companyId);
   document.getElementById("wWabaId").value = s.wp_waba_id || "";
   document.getElementById("wPhoneId").value = s.wp_phone_id || "";
-  document.getElementById("wVer").value = s.wp_api_version || "v26.0";
+  document.getElementById("wVer").value = s.wp_api_version || "v27.0";
   document.getElementById("wVerify").value = s.wp_verify_token || "nexora_verify_123";
   document.getElementById("wToken").value = s.wp_access_token || "";
   document.getElementById("wCb").textContent = `${location.origin}/api/whatsapp-webhook?company_id=${companyId}`;
@@ -102,8 +102,13 @@
 
   document.getElementById("wabaForm").onsubmit = async (e) => {
     e.preventDefault();
-    await NexoraDB.saveSettings(companyId, { wp_waba_id: document.getElementById("wWabaId").value.trim(), wp_phone_id: document.getElementById("wPhoneId").value.trim(), wp_api_version: document.getElementById("wVer").value.trim(), wp_verify_token: document.getElementById("wVerify").value.trim(), wp_access_token: document.getElementById("wToken").value.trim() });
+    await NexoraDB.saveSettings(companyId, { wp_waba_id: document.getElementById("wWabaId").value.replace(/[^0-9]/g, ""), wp_phone_id: document.getElementById("wPhoneId").value.replace(/[^0-9]/g, ""), wp_provider: "meta_cloud", wp_api_version: document.getElementById("wVer").value.trim(), wp_verify_token: document.getElementById("wVerify").value.trim(), wp_access_token: document.getElementById("wToken").value.trim() });
     NexusUI.toast("Meta WABA settings saved!");
+  };
+  document.getElementById("btnTestWaba").onclick = async () => {
+    const r = await fetch(`/api/test-waba?company_id=${encodeURIComponent(companyId)}`);
+    const d = await r.json().catch(() => ({}));
+    NexusUI.toast(d.ok ? `Connected! ${d.display_phone_number || d.phone_id} (${d.verified_name || "Meta WABA"})` : (d.error || "Connection failed"), d.ok ? "ok" : "err");
   };
   document.getElementById("mailForm").onsubmit = async (e) => {
     e.preventDefault();

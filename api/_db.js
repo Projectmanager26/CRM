@@ -2,28 +2,46 @@ const nodemailer = require("nodemailer");
 
 function getSupabaseEnv() {
   return {
-    supaUrl: (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim(),
-    supaKey: (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || "").trim()
+    supaUrl: (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim().replace(/\/+$/, ""),
+    supaKey: (
+      process.env.SUPABASE_SERVICE_ROLE_KEY ||
+      process.env.SUPABASE_ANON_KEY ||
+      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+      ""
+    ).trim()
   };
 }
 
 function sbHeaders() {
   const { supaKey } = getSupabaseEnv();
-  return {
+  const headers = {
     apikey: supaKey,
-    Authorization: `Bearer ${supaKey}`,
     "Content-Type": "application/json",
     Prefer: "return=representation"
   };
+  // Supabase REST API rejects sb_secret_ / sb_publishable_ keys inside Authorization: Bearer
+  if (supaKey.startsWith("eyJ")) {
+    headers.Authorization = `Bearer ${supaKey}`;
+  }
+  return headers;
+}
+
+async function sbGetDetailed(path) {
+  const { supaUrl, supaKey } = getSupabaseEnv();
+  if (!supaUrl || !supaKey) return { ok: false, status: 500, error: "SUPABASE_URL or SUPABASE_ANON_KEY missing in Vercel Environment Variables.", data: [] };
+  const res = await fetch(`${supaUrl}/rest/v1/${path}`, { headers: sbHeaders() });
+  const text = await res.text().catch(() => "");
+  let parsed = [];
+  try { parsed = text ? JSON.parse(text) : []; } catch { parsed = []; }
+  if (!res.ok) {
+    return { ok: false, status: res.status, error: parsed?.message || parsed?.hint || text || `Supabase HTTP ${res.status}`, data: [] };
+  }
+  return { ok: true, status: res.status, data: Array.isArray(parsed) ? parsed : [] };
 }
 
 async function sbGet(path) {
-  const { supaUrl, supaKey } = getSupabaseEnv();
-  if (!supaUrl || !supaKey) return [];
-  const res = await fetch(`${supaUrl}/rest/v1/${path}`, { headers: sbHeaders() });
-  if (!res.ok) return [];
-  const data = await res.json().catch(() => []);
-  return Array.isArray(data) ? data : [];
+  const r = await sbGetDetailed(path);
+  return r.data || [];
 }
 
 async function sbPost(table, payload) {
@@ -60,28 +78,47 @@ async function sbDelete(path) {
 }
 
 async function fetchCompanySettings(companyId) {
-  const filter = companyId ? `company_id=eq.${encodeURIComponent(companyId)}&limit=1` : "limit=1";
-  const rows = await sbGet(`nexora_settings?${filter}`);
-  return rows[0] || null;
+  if (companyId) {
+    const rows = await sbGet(`nexora_settings?company_id=eq.${encodeURIComponent(companyId)}&limit=1`);
+    if (rows[0]) return rows[0];
+  }
+  // Fallback to first configured workspace row if companyId wasn't passed or mismatched
+  const anyRows = await sbGet("nexora_settings?order=updated_at.desc&limit=1");
+  return anyRows[0] || null;
 }
 
 async function resolveWabaConfig(companyId) {
-  const s = await fetchCompanySettings(companyId);
-  if (!s) return null;
+  const { supaUrl, supaKey } = getSupabaseEnv();
+  if (!supaUrl || !supaKey) {
+    return { _error: "Vercel is missing SUPABASE_URL or SUPABASE_ANON_KEY. Add them in Vercel Settings -> Environment Variables and Redeploy." };
+  }
+  const check = await sbGetDetailed(companyId ? `nexora_settings?company_id=eq.${encodeURIComponent(companyId)}&limit=1` : "nexora_settings?order=updated_at.desc&limit=1");
+  if (!check.ok) {
+    return { _error: `Supabase read failed (${check.status}): ${check.error}` };
+  }
+  let s = check.data[0] || null;
+  if (!s && companyId) {
+    const fallback = await sbGetDetailed("nexora_settings?order=updated_at.desc&limit=1");
+    s = fallback.data[0] || null;
+  }
+  if (!s) {
+    return { _error: "No row found in nexora_settings. Open Settings -> Meta WABA and click Save." };
+  }
   return {
     company_id: s.company_id,
-    waba_id: String(s.wp_waba_id || "").trim(),
-    phone_id: String(s.wp_phone_id || "").trim(),
+    waba_id: String(s.wp_waba_id || "").replace(/[^0-9]/g, ""),
+    phone_id: String(s.wp_phone_id || "").replace(/[^0-9]/g, ""),
     access_token: String(s.wp_access_token || "").trim(),
-    api_version: String(s.wp_api_version || "v26.0").trim(),
+    api_version: String(s.wp_api_version || "v27.0").trim() || "v27.0",
     verify_token: String(s.wp_verify_token || "nexora_verify_123").trim()
   };
 }
 
 async function sendWhatsAppMessage({ companyId, to, message, template = null }) {
   const cleanTo = String(to || "").replace(/[^0-9]/g, "");
-  if (!cleanTo) return { ok: false, status: 400, error: "Valid phone number with country code required." };
+  if (!cleanTo) return { ok: false, status: 400, error: "Valid phone number with country code required (e.g. 919876543210)." };
   const cfg = await resolveWabaConfig(companyId);
+  if (cfg?._error) return { ok: false, status: 500, error: cfg._error };
   if (!cfg || !cfg.phone_id || !cfg.access_token) {
     return { ok: false, status: 400, error: "Meta WABA Phone ID or Access Token missing in Settings -> Meta WABA." };
   }
@@ -198,7 +235,7 @@ async function createNotification(companyId, { icon = "fa-bell", color = "#6366f
 }
 
 module.exports = {
-  getSupabaseEnv, sbHeaders, sbGet, sbPost, sbPatch, sbDelete,
+  getSupabaseEnv, sbHeaders, sbGetDetailed, sbGet, sbPost, sbPatch, sbDelete,
   fetchCompanySettings, resolveWabaConfig,
   sendWhatsAppMessage, sendEmailMessage, generateAiReply, createNotification
 };
