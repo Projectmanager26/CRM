@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>NexusCRM · Templates & WABA Approval</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,600;14..32,700;14..32,800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+<link rel="stylesheet" href="css/styles.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+<div class="shell">
+  <aside id="appSidebar"></aside>
+  <div class="main">
+    <div id="appTopbar"></div>
+    <div class="page">
+<div class="pg-head">
+  <div><h2>WABA Template Approval &amp; Email Templates</h2><p>Create Meta WABA templates, submit directly to Meta for approval, and sync live approval statuses.</p></div>
+  <div style="display:flex;gap:8px">
+    <button class="btn btn-g btn-sm" id="btnSyncMeta"><i class="fas fa-sync"></i> Sync Status from Meta</button>
+  </div>
+</div>
+<div class="grid-2">
+  <div class="card">
+    <div class="card-h"><h3>Submit New Meta WABA Template</h3></div>
+    <form id="wabaTplForm" class="fgrid">
+      <div class="ff"><label>Display Name *</label><input class="inp" id="wtName" required placeholder="Welcome Utility"></div>
+      <div class="ff"><label>Meta Template Slug *</label><input class="inp" id="wtSlug" required placeholder="welcome_utility"></div>
+      <div class="ff"><label>Category</label><select class="sel" id="wtCat"><option value="UTILITY">UTILITY</option><option value="MARKETING">MARKETING</option><option value="AUTHENTICATION">AUTHENTICATION</option></select></div>
+      <div class="ff"><label>Language</label><select class="sel" id="wtLang"><option value="en_US">English (en_US)</option><option value="en">English (en)</option><option value="hi">Hindi (hi)</option><option value="gu">Gujarati (gu)</option></select></div>
+      <div class="ff full"><label>Template Body (use {{1}}, {{2}} for Meta variables) *</label><textarea class="txt" id="wtBody" rows="3" required placeholder="Hi {{1}}, your inquiry for {{2}} has been received!"></textarea></div>
+      <div class="ff full"><button type="submit" class="btn btn-wa"><i class="fab fa-whatsapp"></i> Submit to Meta for Approval</button></div>
+    </form>
+  </div>
+  <div class="card">
+    <div class="card-h"><h3>Create Email Template</h3></div>
+    <form id="mailTplForm" class="fgrid">
+      <div class="ff full"><label>Template Name *</label><input class="inp" id="mtName" required placeholder="Proposal Follow-up"></div>
+      <div class="ff full"><label>Subject *</label><input class="inp" id="mtSubj" required placeholder="Following up on {{product_name}}"></div>
+      <div class="ff full"><label>Body *</label><textarea class="txt" id="mtBody" rows="3" required placeholder="Hi {{customer_name}}, …"></textarea></div>
+      <div class="ff full"><button type="submit" class="btn btn-em"><i class="fas fa-envelope"></i> Save Email Template</button></div>
+    </form>
+  </div>
+</div>
+<div class="card" style="margin-top:16px;padding:0;overflow-x:auto">
+  <table class="tbl"><thead><tr><th>Channel</th><th>Name / Meta Slug</th><th>Category</th><th>Approval Status</th><th>Body</th><th>Action</th></tr></thead><tbody id="tplBody"></tbody></table>
+</div>
+</div>
+  </div>
+</div>
+<script src="js/config.js"></script><script src="js/db.js"></script><script src="js/layout.js"></script>
+<script>
+
+(async () => {
+  const { companyId } = await NexusUI.bootPage("templates", "Templates");
+  if (!companyId) return;
+  async function load() {
+    const tpls = await NexoraDB.fetchTemplates(companyId);
+    const badge = (st) => st === "APPROVED" ? "b-ok" : st === "REJECTED" ? "b-err" : "b-warn";
+    document.getElementById("tplBody").innerHTML = tpls.map((t) => `<tr>
+      <td><span class="tbl-badge ${t.channel === "whatsapp" ? "b-ok" : "b-new"}">${t.channel.toUpperCase()}</span></td>
+      <td><b>${NexusUI.esc(t.name)}</b><div style="font-size:11px;color:var(--muted)">${NexusUI.esc(t.meta_template_name || t.subject || "")}</div></td>
+      <td>${NexusUI.esc(t.meta_category || "Email")}</td>
+      <td><span class="tbl-badge ${badge(t.approval_status)}">${NexusUI.esc(t.approval_status || "APPROVED")}</span></td>
+      <td style="max-width:360px;font-size:12px;color:var(--muted)">${NexusUI.esc(t.body)}</td>
+      <td><button class="btn btn-d btn-sm" data-del="${t.id}" data-slug="${NexusUI.esc(t.meta_template_name || "")}">Delete</button></td>
+    </tr>`).join("") || '<tr><td colspan="6" class="empty">No templates yet.</td></tr>';
+    document.querySelectorAll("[data-del]").forEach((b) => {
+      b.onclick = async () => {
+        if (!confirm("Delete template?")) return;
+        await fetch("/api/waba-templates", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId, id: b.dataset.del, meta_template_name: b.dataset.slug }) }).catch(() => {});
+        await NexoraDB.deleteTemplate(b.dataset.del);
+        NexusUI.toast("Template deleted"); load();
+      };
+    });
+  }
+
+  document.getElementById("btnSyncMeta").onclick = async () => {
+    const r = await fetch(`/api/waba-templates?company_id=${encodeURIComponent(companyId)}`);
+    const d = await r.json().catch(() => ({}));
+    NexusUI.toast(d.ok ? `Synced ${d.synced} templates from Meta!` : (d.error || "Sync failed"), d.ok ? "ok" : "err");
+    load();
+  };
+
+  document.getElementById("wabaTplForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const payload = { companyId, name: document.getElementById("wtName").value, meta_template_name: document.getElementById("wtSlug").value, meta_category: document.getElementById("wtCat").value, meta_language: document.getElementById("wtLang").value, body: document.getElementById("wtBody").value };
+    const r = await fetch("/api/waba-templates", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    const d = await r.json().catch(() => ({}));
+    if (d.ok) { NexusUI.toast("Submitted to Meta for approval!"); e.target.reset(); load(); }
+    else {
+      await NexoraDB.saveTemplate(companyId, { ...payload, channel: "whatsapp", approval_status: "DRAFT" });
+      NexusUI.toast((d.error || "Meta key missing") + " — Saved locally as DRAFT", "err"); e.target.reset(); load();
+    }
+  };
+
+  document.getElementById("mailTplForm").onsubmit = async (e) => {
+    e.preventDefault();
+    await NexoraDB.saveTemplate(companyId, { channel: "email", name: document.getElementById("mtName").value, subject: document.getElementById("mtSubj").value, body: document.getElementById("mtBody").value, approval_status: "APPROVED" });
+    e.target.reset(); NexusUI.toast("Email template saved!"); load();
+  };
+  load();
+})();
+
+</script>
+</body>
+</html>

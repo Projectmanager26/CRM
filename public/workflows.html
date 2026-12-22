@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NexusCRM · FlowForge Workflow Builder</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,500;14..32,600;14..32,700;14..32,800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:'Inter',sans-serif;background:#070b14;color:#e2e8f0;height:100vh;overflow:hidden}
+.app{display:flex;flex-direction:column;height:100vh}
+.topbar{display:flex;align-items:center;gap:12px;padding:12px 20px;background:#0a0f1a;border-bottom:1px solid rgba(255,255,255,.06);flex-shrink:0}
+.brand{display:flex;align-items:center;gap:9px;text-decoration:none;color:inherit}
+.brand-mark{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,#6366f1,#a855f7);display:grid;place-items:center;font-weight:800;font-size:15px;color:#fff}
+.brand-name{font-weight:700;font-size:17px}.brand-name span{color:#a855f7}
+.wf-sel,.wf-name-input{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);border-radius:9px;padding:7px 12px;color:#f1f5f9;font-size:13px;font-weight:600;font-family:inherit;outline:none}
+.wf-name-input{width:230px}
+.status-pill{padding:4px 10px;border-radius:20px;font-size:10px;font-weight:700;text-transform:uppercase}
+.status-draft{background:#f59e0b22;color:#fbbf24}.status-live{background:#34d39922;color:#34d399}
+.top-actions{margin-left:auto;display:flex;gap:8px;align-items:center}
+.btn{padding:8px 13px;border-radius:9px;border:none;font-family:inherit;font-size:12px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px;text-decoration:none}
+.btn-p{background:linear-gradient(135deg,#6366f1,#a855f7);color:#fff}
+.btn-g{background:rgba(255,255,255,.05);color:#cbd5e1;border:1px solid rgba(255,255,255,.08)}
+.btn-danger{background:rgba(239,68,68,.15);color:#f87171;border:1px solid rgba(239,68,68,.3)}
+.btn-sm{padding:6px 11px;font-size:11px}
+.stage-bar{display:flex;align-items:center;gap:6px;padding:9px 20px;background:#0c1320;border-bottom:1px solid rgba(255,255,255,.05);overflow-x:auto;flex-shrink:0}
+.stage-chip{padding:5px 11px;border-radius:8px;font-size:11px;font-weight:600;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.06);color:#94a3b8;cursor:pointer;display:flex;align-items:center;gap:6px}
+.stage-chip.on{background:rgba(99,102,241,.2);color:#a5b4fc;border-color:rgba(99,102,241,.45)}
+.stage-chip .dot{width:7px;height:7px;border-radius:50%}
+.workspace{flex:1;display:flex;overflow:hidden}
+.palette{width:270px;background:#0a0f1a;border-right:1px solid rgba(255,255,255,.06);display:flex;flex-direction:column;flex-shrink:0}
+.pal-search{padding:10px;border-bottom:1px solid rgba(255,255,255,.04)}
+.pal-search input{width:100%;padding:8px 11px;border-radius:8px;border:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.03);color:#e2e8f0;font-size:12px}
+.pal-body{flex:1;overflow-y:auto;padding:8px}
+.pal-cat-h{padding:7px 10px;font-size:10px;font-weight:700;text-transform:uppercase;color:#64748b}
+.pal-item{display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:9px;cursor:grab;font-size:12px;color:#cbd5e1}
+.pal-item:hover{background:rgba(255,255,255,.05)}
+.pi-ic{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;font-size:12px;flex-shrink:0}
+.canvas-wrap{flex:1;position:relative;overflow:hidden;background:#070b14}
+.canvas-grid{position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.025) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.025) 1px,transparent 1px);background-size:24px 24px;pointer-events:none}
+.canvas{position:absolute;inset:0;overflow:auto}
+.canvas-inner{position:relative;min-width:1600px;min-height:1000px;padding:60px}
+.node{position:absolute;width:275px;background:#111a2c;border:1px solid rgba(255,255,255,.08);border-radius:14px;box-shadow:0 10px 30px -10px rgba(0,0,0,.6);cursor:move;user-select:none;z-index:2}
+.node.selected{border-color:#6366f1;box-shadow:0 0 0 3px #6366f133}
+.node-stage{position:absolute;top:-9px;left:12px;font-size:9px;font-weight:700;padding:2px 7px;border-radius:6px;background:#0a0f1a;border:1px solid rgba(255,255,255,.12);text-transform:uppercase}
+.node-head{display:flex;align-items:center;gap:9px;padding:10px 12px;border-bottom:1px solid rgba(255,255,255,.05)}
+.node-ic{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;font-size:12px}
+.node-title{flex:1;min-width:0}.node-title h4{font-size:12px;font-weight:700;color:#f1f5f9}.node-title p{font-size:10px;color:#64748b}
+.node-body{padding:10px 12px;font-size:11px;color:#94a3b8}
+.port{position:absolute;width:12px;height:12px;border-radius:50%;background:#111a2c;border:2px solid #6366f1;cursor:crosshair;z-index:3}
+.port.in{top:-6px;left:50%;transform:translateX(-50%)}.port.out{bottom:-6px;left:50%;transform:translateX(-50%)}
+.edge-svg{position:absolute;inset:0;pointer-events:none;overflow:visible;z-index:1}
+.edge-path{fill:none;stroke:#6366f1;stroke-width:2;opacity:.75}
+.inspector{width:310px;background:#0a0f1a;border-left:1px solid rgba(255,255,255,.06);display:flex;flex-direction:column;flex-shrink:0}
+.insp-head{padding:14px 16px;border-bottom:1px solid rgba(255,255,255,.05)}.insp-body{flex:1;overflow-y:auto;padding:14px 16px}
+.insp-field{margin-bottom:12px}.insp-field label{display:block;font-size:10px;font-weight:700;text-transform:uppercase;color:#64748b;margin-bottom:5px}
+.insp-field input,.insp-field select,.insp-field textarea{width:100%;padding:8px 10px;border-radius:8px;border:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.03);color:#e2e8f0;font-size:12px;font-family:inherit}
+.nt-trigger{border-left:3px solid #f59e0b}.nt-action{border-left:3px solid #34d399}.nt-delay{border-left:3px solid #06b6d4}.nt-condition{border-left:3px solid #818cf8}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="topbar">
+    <a class="brand" href="index.html"><div class="brand-mark">N</div><div class="brand-name">Flow<span>Forge</span></div></a>
+    <select class="wf-sel" id="wfSelect"></select>
+    <input class="wf-name-input" id="wfName" value="New WABA Sequence">
+    <span class="status-pill status-live" id="wfStatus">Live</span>
+    <div class="top-actions">
+      <a class="btn btn-g btn-sm" href="index.html"><i class="fas fa-arrow-left"></i> CRM</a>
+      <button class="btn btn-g btn-sm" id="btnNewWf"><i class="fas fa-plus"></i> New</button>
+      <button class="btn btn-g btn-sm" id="btnRunDue"><i class="fas fa-clock"></i> Run Due Delays</button>
+      <button class="btn btn-p btn-sm" id="btnSave"><i class="fas fa-save"></i> Save to DB</button>
+      <button class="btn btn-danger btn-sm" id="btnDelWf"><i class="fas fa-trash"></i></button>
+    </div>
+  </div>
+  <div class="stage-bar" id="stageBar"></div>
+  <div class="workspace">
+    <aside class="palette"><div class="pal-search"><input placeholder="Search WABA & Mail nodes…" id="palSearch"></div><div class="pal-body" id="palBody"></div></aside>
+    <div class="canvas-wrap"><div class="canvas-grid"></div><div class="canvas" id="canvas"><div class="canvas-inner" id="canvasInner"><svg class="edge-svg" id="edgeSvg"></svg></div></div></div>
+    <aside class="inspector"><div class="insp-head" id="inspHead"><h3>Inspector</h3></div><div class="insp-body" id="inspBody"><p style="font-size:12px;color:#64748b">Click any node to configure WABA templates, Mail subjects, Delays, or Target Stages.</p></div></aside>
+  </div>
+</div>
+<script src="js/config.js"></script><script src="js/db.js"></script><script src="js/layout.js"></script>
+<script>
+(async () => {
+  NexoraDB.init();
+  const companies = await NexoraDB.fetchCompanies();
+  const companyId = localStorage.getItem("nexus_v7_company_id") || companies[0]?.id;
+  if (!companyId) return;
+
+  const [stages, templates] = await Promise.all([NexoraDB.fetchStages(companyId), NexoraDB.fetchTemplates(companyId)]);
+  const wabaTpls = templates.filter((t) => t.channel === "whatsapp");
+  const STAGES = stages.length ? stages.map((s) => ({ id: s.id, name: s.name, color: s.color || "#818cf8" })) : [{ id: "st-1", name: "Lead Capture", color: "#f59e0b" }];
+
+  const LIB = {
+    triggers: [
+      { type: "trigger", sub: "new_lead", label: "New Lead Created", ic: "fa-user-plus", col: "#f59e0b", desc: "Fires on form or manual lead" },
+      { type: "trigger", sub: "stage_change", label: "Stage Changed", ic: "fa-columns", col: "#f59e0b", desc: "Fires when deal moves stage" },
+      { type: "trigger", sub: "on_message", label: "WABA / Email Received", ic: "fa-inbox", col: "#f59e0b", desc: "Fires on inbound message" }
+    ],
+    actions: [
+      { type: "action", sub: "whatsapp", label: "Send WABA Template", ic: "fa-whatsapp", col: "#34d399", desc: "Official Meta WABA message" },
+      { type: "action", sub: "email", label: "Send Email", ic: "fa-envelope", col: "#34d399", desc: "Gmail SMTP / Webhook email" },
+      { type: "action", sub: "ai_reply", label: "AI Agent Reply", ic: "fa-robot", col: "#34d399", desc: "Gemini / OpenAI auto-reply" },
+      { type: "action", sub: "move_stage", label: "Move Deal Stage", ic: "fa-arrow-right", col: "#34d399", desc: "Update pipeline stage" },
+      { type: "action", sub: "webhook", label: "Outbound Webhook", ic: "fa-plug", col: "#34d399", desc: "POST JSON to external URL" }
+    ],
+    delays: [
+      { type: "delay", sub: "delay", label: "Custom Delay", ic: "fa-clock", col: "#06b6d4", desc: "Wait minutes / hours / days" }
+    ]
+  };
+
+  let workflows = [], activeWf = null, nodes = [], edges = [], selectedId = null, activeStage = "all", nextId = 1, linking = null;
+
+  function renderStages() {
+    document.getElementById("stageBar").innerHTML = `<button class="stage-chip ${activeStage === "all" ? "on" : ""}" data-st="all">All Stages</button>` +
+      STAGES.map((s) => `<button class="stage-chip ${activeStage === s.id ? "on" : ""}" data-st="${s.id}"><span class="dot" style="background:${s.color}"></span>${NexusUI.esc(s.name)}</button>`).join("");
+    document.querySelectorAll(".stage-chip").forEach((b) => { b.onclick = () => { activeStage = b.dataset.st; renderStages(); renderCanvas(); }; });
+  }
+
+  function renderPalette() {
+    const q = (document.getElementById("palSearch").value || "").toLowerCase();
+    document.getElementById("palBody").innerHTML = Object.entries(LIB).map(([k, list]) => {
+      const f = list.filter((i) => !q || i.label.toLowerCase().includes(q));
+      if (!f.length) return "";
+      return `<div class="pal-cat-h">${k}</div>` + f.map((i) => `<div class="pal-item" draggable="true" data-cat="${k}" data-sub="${i.sub}"><span class="pi-ic" style="background:${i.col}22;color:${i.col}"><i class="fas ${i.ic}"></i></span><div><b>${i.label}</b><div style="font-size:10px;color:#64748b">${i.desc}</div></div></div>`).join("");
+    }).join("");
+    document.querySelectorAll(".pal-item").forEach((el) => {
+      el.ondragstart = (e) => e.dataTransfer.setData("text/plain", JSON.stringify({ cat: el.dataset.cat, sub: el.dataset.sub }));
+    });
+  }
+
+  const canvasInner = document.getElementById("canvasInner");
+  document.getElementById("canvas").ondragover = (e) => e.preventDefault();
+  document.getElementById("canvas").ondrop = (e) => {
+    e.preventDefault();
+    const d = JSON.parse(e.dataTransfer.getData("text/plain") || "{}");
+    const def = (LIB[d.cat] || []).find((x) => x.sub === d.sub); if (!def) return;
+    const rect = canvasInner.getBoundingClientRect();
+    const n = { id: "n" + (nextId++), ...def, x: Math.max(20, e.clientX - rect.left - 120), y: Math.max(20, e.clientY - rect.top - 30), stage: activeStage === "all" ? STAGES[0].id : activeStage, config: { delay_value: 1, delay_unit: "days", channel: "whatsapp" } };
+    nodes.push(n); selectedId = n.id; renderCanvas(); renderInspector();
+  };
+
+  function renderCanvas() {
+    canvasInner.querySelectorAll(".node").forEach((e) => e.remove());
+    const vis = activeStage === "all" ? nodes : nodes.filter((n) => n.stage === activeStage);
+    vis.forEach((n) => {
+      const st = STAGES.find((s) => s.id === n.stage);
+      const el = document.createElement("div");
+      el.className = `node nt-${n.type} ${selectedId === n.id ? "selected" : ""}`;
+      el.style.left = n.x + "px"; el.style.top = n.y + "px"; el.dataset.id = n.id;
+      el.innerHTML = `${st ? `<div class="node-stage" style="color:${st.color}">${NexusUI.esc(st.name)}</div>` : ""}
+        <div class="port in" data-p="in"></div>
+        <div class="node-head"><span class="node-ic" style="background:${n.col}22;color:${n.col}"><i class="fas ${n.ic}"></i></span><div class="node-title"><h4>${NexusUI.esc(n.label)}</h4><p>${NexusUI.esc(n.sub)}</p></div></div>
+        <div class="node-body">${NexusUI.esc(n.config.meta_template_name || n.config.subject || (n.type === "delay" ? `Wait ${n.config.delay_value} ${n.config.delay_unit}` : n.config.stage_name || n.desc))}</div>
+        <div class="port out" data-p="out"></div>`;
+      el.onmousedown = (e) => {
+        if (e.target.classList.contains("port")) { linking = n.id; return; }
+        selectedId = n.id; renderInspector();
+        const sx = e.clientX, sy = e.clientY, ox = n.x, oy = n.y;
+        const mm = (ev) => { n.x = ox + ev.clientX - sx; n.y = oy + ev.clientY - sy; el.style.left = n.x + "px"; el.style.top = n.y + "px"; renderEdges(); };
+        const mu = () => { document.removeEventListener("mousemove", mm); document.removeEventListener("mouseup", mu); };
+        document.addEventListener("mousemove", mm); document.addEventListener("mouseup", mu);
+      };
+      el.querySelector(".port.in").onmouseup = () => { if (linking && linking !== n.id) { edges.push({ from: linking, to: n.id }); linking = null; renderEdges(); } };
+      canvasInner.appendChild(el);
+    });
+    renderEdges();
+  }
+
+  function renderEdges() {
+    const svg = document.getElementById("edgeSvg"); svg.innerHTML = "";
+    edges.forEach((ed) => {
+      const a = nodes.find((x) => x.id === ed.from), b = nodes.find((x) => x.id === ed.to);
+      if (!a || !b) return;
+      const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      p.setAttribute("class", "edge-path");
+      p.setAttribute("d", `M ${a.x + 137} ${a.y + 92} C ${a.x + 137} ${a.y + 140}, ${b.x + 137} ${b.y - 45}, ${b.x + 137} ${b.y}`);
+      svg.appendChild(p);
+    });
+  }
+
+  function renderInspector() {
+    const n = nodes.find((x) => x.id === selectedId);
+    const body = document.getElementById("inspBody");
+    if (!n) { body.innerHTML = '<p style="font-size:12px;color:#64748b">Click any node to configure.</p>'; return; }
+    let html = `<div class="insp-field"><label>Label</label><input id="inLbl" value="${NexusUI.esc(n.label)}"></div>
+      <div class="insp-field"><label>Pipeline Stage</label><select id="inSt">${STAGES.map((s) => `<option value="${s.id}" ${n.stage === s.id ? "selected" : ""}>${NexusUI.esc(s.name)}</option>`).join("")}</select></div>`;
+    if (n.sub === "stage_change") html += `<div class="insp-field"><label>Trigger Target Stage</label><select id="inTrigSt"><option value="">Any Stage</option>${STAGES.map((s) => `<option value="${NexusUI.esc(s.name)}" ${n.config.stage_name === s.name ? "selected" : ""}>${NexusUI.esc(s.name)}</option>`).join("")}</select></div>`;
+    if (n.sub === "whatsapp") html += `<div class="insp-field"><label>Approved WABA Template</label><select id="inWTpl"><option value="">Free-form (inside 24h)</option>${wabaTpls.map((t) => `<option value="${NexusUI.esc(t.meta_template_name)}" ${n.config.meta_template_name === t.meta_template_name ? "selected" : ""}>${NexusUI.esc(t.name)} [${t.approval_status}]</option>`).join("")}</select></div><div class="insp-field"><label>Message Text</label><textarea id="inMsg">${NexusUI.esc(n.config.message || "")}</textarea></div>`;
+    if (n.sub === "email") html += `<div class="insp-field"><label>Subject</label><input id="inSubj" value="${NexusUI.esc(n.config.subject || "")}"></div><div class="insp-field"><label>Body</label><textarea id="inMsg">${NexusUI.esc(n.config.message || "")}</textarea></div>`;
+    if (n.sub === "delay") html += `<div class="insp-field"><label>Delay Amount</label><input id="inDVal" type="number" value="${n.config.delay_value || 1}"></div><div class="insp-field"><label>Unit</label><select id="inDUnit">${["minutes", "hours", "days", "weeks"].map((u) => `<option ${n.config.delay_unit === u ? "selected" : ""}>${u}</option>`).join("")}</select></div>`;
+    if (n.sub === "move_stage") html += `<div class="insp-field"><label>Move To Stage</label><select id="inMoveSt">${STAGES.map((s) => `<option value="${s.id}" ${n.config.stage_id === s.id ? "selected" : ""}>${NexusUI.esc(s.name)}</option>`).join("")}</select></div>`;
+    html += `<button class="btn btn-danger btn-sm" id="btnDelNode">Delete Node</button>`;
+    body.innerHTML = html;
+
+    const bind = (id, fn) => { const el = document.getElementById(id); if (el) el.oninput = () => { fn(el.value); renderCanvas(); }; };
+    bind("inLbl", (v) => { n.label = v; });
+    bind("inSt", (v) => { n.stage = v; });
+    bind("inTrigSt", (v) => { n.config.stage_name = v; });
+    bind("inWTpl", (v) => { n.config.meta_template_name = v; });
+    bind("inMsg", (v) => { n.config.message = v; });
+    bind("inSubj", (v) => { n.config.subject = v; });
+    bind("inDVal", (v) => { n.config.delay_value = Number(v || 1); });
+    bind("inDUnit", (v) => { n.config.delay_unit = v; });
+    bind("inMoveSt", (v) => { n.config.stage_id = v; });
+    document.getElementById("btnDelNode").onclick = () => { nodes = nodes.filter((x) => x.id !== n.id); edges = edges.filter((e) => e.from !== n.id && e.to !== n.id); selectedId = null; renderCanvas(); renderInspector(); };
+  }
+
+  function compileLinearSteps() {
+    const trig = nodes.find((n) => n.type === "trigger");
+    const ordered = [], visited = new Set();
+    function walk(id) {
+      if (visited.has(id)) return; visited.add(id);
+      const n = nodes.find((x) => x.id === id); if (!n) return;
+      if (n.type !== "trigger") ordered.push({ id: n.id, type: n.sub, label: n.label, ...n.config });
+      edges.filter((e) => e.from === id).forEach((e) => walk(e.to));
+    }
+    if (trig) walk(trig.id);
+    return { trigger_type: trig?.sub || "new_lead", trigger_config: trig?.config || {}, steps: ordered };
+  }
+
+  async function loadWorkflows() {
+    workflows = await NexoraDB.fetchWorkflows(companyId);
+    const sel = document.getElementById("wfSelect");
+    sel.innerHTML = workflows.map((w) => `<option value="${w.id}">${NexusUI.esc(w.name)}</option>`).join("") || '<option value="">New Workflow</option>';
+    if (workflows.length) selectWf(workflows[0].id);
+    else { nodes = [{ id: "n1", ...LIB.triggers[0], x: 100, y: 60, stage: STAGES[0].id, config: {} }]; edges = []; nextId = 2; renderCanvas(); }
+  }
+
+  function selectWf(id) {
+    activeWf = workflows.find((w) => w.id === id) || null;
+    if (!activeWf) return;
+    document.getElementById("wfSelect").value = activeWf.id;
+    document.getElementById("wfName").value = activeWf.name;
+    nodes = activeWf.graph_data?.nodes || [{ id: "n1", ...LIB.triggers[0], x: 100, y: 60, stage: STAGES[0].id, config: activeWf.trigger_config || {} }];
+    edges = activeWf.graph_data?.edges || [];
+    nextId = nodes.length + 5;
+    renderCanvas(); renderInspector();
+  }
+
+  document.getElementById("wfSelect").onchange = (e) => selectWf(e.target.value);
+  document.getElementById("palSearch").oninput = renderPalette;
+  document.getElementById("btnNewWf").onclick = () => { activeWf = null; document.getElementById("wfName").value = "New WABA Flow"; nodes = [{ id: "n1", ...LIB.triggers[0], x: 100, y: 60, stage: STAGES[0].id, config: {} }]; edges = []; renderCanvas(); };
+  document.getElementById("btnSave").onclick = async () => {
+    const compiled = compileLinearSteps();
+    const saved = await NexoraDB.saveWorkflow(companyId, { id: activeWf?.id || null, name: document.getElementById("wfName").value.trim() || "Untitled Flow", ...compiled, graph_data: { nodes, edges }, active: true });
+    activeWf = saved; NexusUI.toast("Workflow saved to Supabase!"); loadWorkflows();
+  };
+  document.getElementById("btnDelWf").onclick = async () => { if (!activeWf?.id || !confirm("Delete workflow?")) return; await NexoraDB.deleteWorkflow(activeWf.id); activeWf = null; NexusUI.toast("Deleted"); loadWorkflows(); };
+  document.getElementById("btnRunDue").onclick = async () => { const r = await fetch("/api/run-workflows"); const d = await r.json().catch(() => ({})); NexusUI.toast(`Processed ${d.processed || 0} delayed runs`); };
+
+  renderStages(); renderPalette(); loadWorkflows();
+})();
+</script>
+</body>
+</html>

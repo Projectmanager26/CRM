@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>NexusCRM · Support & CSAT</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,600;14..32,700;14..32,800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+<link rel="stylesheet" href="css/styles.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+<div class="shell">
+  <aside id="appSidebar"></aside>
+  <div class="main">
+    <div id="appTopbar"></div>
+    <div class="page">
+<div class="pg-head"><div><h2>Support Tickets &amp; CSAT</h2><p>Track issues and share CSAT feedback links.</p></div></div>
+<div class="grid-2" style="margin-bottom:16px">
+  <div class="card"><div class="card-h"><h3>Log Ticket</h3></div>
+    <form id="tForm" class="fgrid">
+      <div class="ff"><label>Customer *</label><input class="inp" id="tc" required></div>
+      <div class="ff"><label>Contact</label><input class="inp" id="tp"></div>
+      <div class="ff full"><label>Description *</label><textarea class="txt" id="td" required></textarea></div>
+      <div class="ff full"><button type="submit" class="btn btn-p btn-sm">+ Create Ticket</button></div>
+    </form>
+  </div>
+  <div class="card"><div class="card-h"><h3>Recent CSAT Feedback</h3></div><div id="fbList"></div></div>
+</div>
+<div class="card" style="padding:0;overflow-x:auto"><table class="tbl"><thead><tr><th>Code</th><th>Customer</th><th>Description</th><th>Status</th></tr></thead><tbody id="tBody"></tbody></table></div>
+</div>
+  </div>
+</div>
+<script src="js/config.js"></script><script src="js/db.js"></script><script src="js/layout.js"></script>
+<script>
+
+(async () => {
+  const { companyId } = await NexusUI.bootPage("support", "Support");
+  if (!companyId) return;
+  async function load() {
+    const [tkts, fbs] = await Promise.all([NexoraDB.fetchTickets(companyId), NexoraDB.fetchFeedbacks(companyId)]);
+    document.getElementById("tBody").innerHTML = tkts.map((t) => `<tr><td><b>${NexusUI.esc(t.ticket_code)}</b></td><td>${NexusUI.esc(t.customer_name)}</td><td>${NexusUI.esc(t.description)}</td><td>${NexusUI.esc(t.status)}</td></tr>`).join("") || '<tr><td colspan="4" class="empty">No tickets.</td></tr>';
+    document.getElementById("fbList").innerHTML = fbs.map((f) => `<div style="padding:8px 0;border-bottom:1px solid var(--border)"><b>${NexusUI.esc(f.customer_name)}</b> · ${"★".repeat(f.rating)}<div style="font-size:12px;color:var(--muted)">${NexusUI.esc(f.comment)}</div></div>`).join("") || '<div class="empty">No feedback yet.</div>';
+  }
+  document.getElementById("tForm").onsubmit = async (e) => { e.preventDefault(); await NexoraDB.createTicket(companyId, { customer_name: document.getElementById("tc").value, contact: document.getElementById("tp").value, description: document.getElementById("td").value }); e.target.reset(); NexusUI.toast("Ticket logged"); load(); };
+  load();
+})();
+
+</script>
+</body>
+</html>

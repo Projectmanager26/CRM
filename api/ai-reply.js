@@ -5,7 +5,5 @@ module.exports = async function handler(req, res) {
     const { companyId, channel = "whatsapp", lead = {}, inquiryId = null, customerMessage = "", dynamicVars = {} } = req.body || {};
     const out = await generateAiReply({ companyId, channel, lead, inquiryId, customerMessage, dynamicVars });
     return res.status(out.status || (out.ok ? 200 : 500)).json(out);
-  } catch (err) {
-    return res.status(500).json({ ok: false, error: err.message });
-  }
+  } catch (err) { return res.status(500).json({ ok: false, error: err.message }); }
 };

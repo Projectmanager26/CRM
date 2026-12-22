@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>NexusCRM · WABA Inbox</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,600;14..32,700;14..32,800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+<link rel="stylesheet" href="css/styles.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+<div class="shell">
+  <aside id="appSidebar"></aside>
+  <div class="main">
+    <div id="appTopbar"></div>
+    <div class="page">
+<div class="pg-head">
+  <div><h2>Meta WABA Inbox</h2><p>24-hour customer service window tracking, approved template sends, and Inquiries queue.</p></div>
+</div>
+<div class="inbox">
+  <div class="inb-list">
+    <div class="inb-tabs">
+      <div class="inb-tab on" id="tabLeads">Leads</div>
+      <div class="inb-tab" id="tabInqs">Inquiries</div>
+    </div>
+    <div class="inb-scroll" id="convList"></div>
+  </div>
+  <div class="inb-chat">
+    <div class="chat-head">
+      <div><h4 id="chatName">Select a conversation</h4><p id="chatSub" style="font-size:11px;color:var(--muted)"></p></div>
+      <div style="display:flex;gap:8px;align-items:center" id="chatActions"></div>
+    </div>
+    <div class="chat-body" id="chatBody"><div class="empty">Select a lead or inquiry on the left.</div></div>
+    <form class="chat-compose" id="chatForm">
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <select class="sel" id="tplSelect" style="flex:1;min-width:200px"><option value="">Send Approved WABA Template…</option></select>
+        <button type="button" class="btn btn-p btn-sm" id="btnAiDraft"><i class="fas fa-wand-magic-sparkles"></i> AI Draft</button>
+      </div>
+      <div style="display:flex;gap:8px">
+        <input class="inp" id="chatInput" placeholder="Type free-form reply (inside 24h window) or pick an approved template above…">
+        <button type="submit" class="btn btn-wa"><i class="fab fa-whatsapp"></i> Send</button>
+      </div>
+    </form>
+  </div>
+</div>
+</div>
+  </div>
+</div>
+<script src="js/config.js"></script><script src="js/db.js"></script><script src="js/layout.js"></script>
+<script>
+
+(async () => {
+  const { companyId } = await NexusUI.bootPage("wa-inbox", "WABA Inbox");
+  if (!companyId) return;
+  let mode = "leads", leads = [], inqs = [], tpls = [], activeId = null;
+
+  async function load() {
+    [leads, inqs, tpls] = await Promise.all([NexoraDB.fetchLeads(companyId), NexoraDB.fetchInquiries(companyId), NexoraDB.fetchTemplates(companyId)]);
+    const approved = tpls.filter((t) => t.channel === "whatsapp" && t.approval_status === "APPROVED");
+    document.getElementById("tplSelect").innerHTML = '<option value="">Send Approved WABA Template…</option>' + approved.map((t) => `<option value="${t.id}">${NexusUI.esc(t.name)} (${NexusUI.esc(t.meta_template_name || "")})</option>`).join("");
+    renderList();
+  }
+
+  function renderList() {
+    const items = mode === "leads" ? leads : inqs;
+    if (!activeId && items.length) activeId = items[0].id;
+    document.getElementById("convList").innerHTML = items.map((x) => `<div class="conv ${x.id === activeId ? "on" : ""}" data-id="${x.id}">
+      <strong>${NexusUI.esc(x.name || x.contact_name)}</strong>
+      <div style="font-size:11px;color:var(--muted)">${NexusUI.esc(x.phone || "")}</div>
+    </div>`).join("") || `<div class="empty">No ${mode}.</div>`;
+    document.querySelectorAll(".conv").forEach((el) => { el.onclick = () => { activeId = el.dataset.id; renderList(); loadChat(); }; });
+    loadChat();
+  }
+
+  async function loadChat() {
+    const item = (mode === "leads" ? leads : inqs).find((x) => x.id === activeId);
+    if (!item) return;
+    document.getElementById("chatName").textContent = item.name || item.contact_name;
+    document.getElementById("chatSub").textContent = item.phone || "";
+    const lastIn = item.last_inbound_wa_at || item.updated_at;
+    const hrs = lastIn ? (Date.now() - new Date(lastIn).getTime()) / 3600000 : 999;
+    const winOpen = hrs < 24;
+    let actHtml = `<span class="tbl-badge ${winOpen ? "b-ok" : "b-warn"}">${winOpen ? `24h Window Open (${Math.max(1, Math.floor(24 - hrs))}h left)` : "24h Window Closed · Use Template"}</span>`;
+    if (mode === "inqs") {
+      actHtml += `<button class="btn btn-p btn-sm" id="btnConvert">+ Convert to Lead</button><button class="btn btn-d btn-sm" id="btnDismiss">Dismiss</button>`;
+    }
+    document.getElementById("chatActions").innerHTML = actHtml;
+    if (mode === "inqs") {
+      document.getElementById("btnConvert").onclick = async () => {
+        const r = await fetch("/api/inquiries-convert", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId, inquiryId: item.id }) });
+        const d = await r.json().catch(() => ({}));
+        NexusUI.toast(d.ok ? "Converted to Lead!" : (d.error || "Error"), d.ok ? "ok" : "err");
+        activeId = null; load();
+      };
+      document.getElementById("btnDismiss").onclick = async () => { await NexoraDB.dismissInquiry(item.id); activeId = null; load(); };
+    }
+    const msgs = await NexoraDB.fetchMessages(mode === "leads" ? item.id : null, mode === "inqs" ? item.id : null, "whatsapp");
+    document.getElementById("chatBody").innerHTML = msgs.map((m) => `<div class="bubble ${m.direction === "inbound" ? "in" : "out wa"}">${NexusUI.esc(m.body)}<span class="bt">${m.status || "sent"}${m.is_ai ? " · 🤖 AI" : ""} · ${NexusUI.fmtTime(m.created_at)}</span></div>`).join("") || '<div class="empty">No WhatsApp messages yet.</div>';
+    document.getElementById("chatBody").scrollTop = document.getElementById("chatBody").scrollHeight;
+  }
+
+  document.getElementById("tabLeads").onclick = () => { mode = "leads"; activeId = null; document.getElementById("tabLeads").classList.add("on"); document.getElementById("tabInqs").classList.remove("on"); renderList(); };
+  document.getElementById("tabInqs").onclick = () => { mode = "inqs"; activeId = null; document.getElementById("tabInqs").classList.add("on"); document.getElementById("tabLeads").classList.remove("on"); renderList(); };
+
+  document.getElementById("btnAiDraft").onclick = async () => {
+    const item = (mode === "leads" ? leads : inqs).find((x) => x.id === activeId); if (!item) return;
+    const r = await fetch("/api/ai-reply", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId, channel: "whatsapp", lead: mode === "leads" ? item : { name: item.contact_name }, inquiryId: mode === "inqs" ? item.id : null }) });
+    const d = await r.json().catch(() => ({}));
+    if (!d.ok) return NexusUI.toast(d.error || "AI error", "err");
+    document.getElementById("chatInput").value = d.reply;
+  };
+
+  document.getElementById("chatForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const item = (mode === "leads" ? leads : inqs).find((x) => x.id === activeId); if (!item) return;
+    const tplId = document.getElementById("tplSelect").value;
+    const tpl = tpls.find((t) => t.id === tplId);
+    const text = document.getElementById("chatInput").value.trim();
+    if (!tpl && !text) return;
+    const payload = {
+      companyId, to: item.phone, message: text,
+      template: tpl ? { name: tpl.meta_template_name, language: tpl.meta_language || "en_US", params: [item.name || item.contact_name || "Customer"] } : null
+    };
+    const r = await fetch("/api/send-whatsapp", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    const d = await r.json().catch(() => ({}));
+    await NexoraDB.logMessage(companyId, { lead_id: mode === "leads" ? item.id : null, inquiry_id: mode === "inqs" ? item.id : null, channel: "whatsapp", direction: "outbound", recipient: item.phone, body: tpl ? `[Template: ${tpl.meta_template_name}] ${tpl.body}` : text, status: d.ok ? "sent" : "failed" });
+    document.getElementById("chatInput").value = ""; document.getElementById("tplSelect").value = "";
+    NexusUI.toast(d.ok ? "Sent via Meta WABA!" : (d.error || "Logged"), d.ok ? "ok" : "err");
+    loadChat();
+  };
+  load();
+})();
+
+</script>
+</body>
+</html>

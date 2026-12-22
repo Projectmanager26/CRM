@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>NexusCRM · Settings</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,600;14..32,700;14..32,800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+<link rel="stylesheet" href="css/styles.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+<div class="shell">
+  <aside id="appSidebar"></aside>
+  <div class="main">
+    <div id="appTopbar"></div>
+    <div class="page">
+<div class="pg-head"><div><h2>Settings Hub</h2><p>Cleanly segregated Meta WABA, Mail, AI, and Workspace configuration (Personal WhatsApp removed).</p></div></div>
+<div class="stabs" id="stabs">
+  <button class="stab on" data-t="waba"><i class="fab fa-whatsapp"></i> Meta WABA</button>
+  <button class="stab" data-t="mail"><i class="fas fa-envelope"></i> Mail Setup</button>
+  <button class="stab" data-t="ai"><i class="fas fa-robot"></i> AI Setup</button>
+  <button class="stab" data-t="workspace"><i class="fas fa-building"></i> Workspaces</button>
+</div>
+
+<div class="spanel on" id="p-waba">
+  <div class="card"><div class="card-h"><h3>Official Meta WhatsApp Business Cloud API (WABA)</h3></div>
+    <form id="wabaForm" class="fgrid">
+      <div class="ff"><label>WABA Account ID (for Template Sync &amp; Approval)</label><input class="inp" id="wWabaId" placeholder="123456789012345"></div>
+      <div class="ff"><label>Phone Number ID</label><input class="inp" id="wPhoneId" placeholder="987654321098765"></div>
+      <div class="ff"><label>Graph API Version</label><input class="inp" id="wVer" value="v26.0"></div>
+      <div class="ff"><label>Webhook Verify Token</label><input class="inp" id="wVerify" value="nexora_verify_123"></div>
+      <div class="ff full"><label>Permanent System User Access Token</label><input class="inp" type="password" id="wToken"></div>
+      <div class="ff full"><div style="font-size:12px;color:var(--muted)">Meta Webhook Callback URL: <code id="wCb"></code></div></div>
+      <div class="ff full"><button type="submit" class="btn btn-wa" style="justify-self:start"><i class="fab fa-whatsapp"></i> Save Meta WABA Settings</button></div>
+    </form>
+  </div>
+</div>
+
+<div class="spanel" id="p-mail">
+  <div class="card"><div class="card-h"><h3>Email Sending &amp; Sync (Gmail SMTP / Webhook)</h3></div>
+    <form id="mailForm" class="fgrid">
+      <div class="ff"><label>Mail Provider</label><select class="sel" id="mProv"><option value="gmail_smtp">Gmail SMTP + IMAP Sync</option><option value="webhook">Custom Mail Webhook</option></select></div>
+      <div class="ff"><label>Sender Display Name</label><input class="inp" id="mFrom"></div>
+      <div class="ff"><label>Gmail Address</label><input class="inp" type="email" id="mUser"></div>
+      <div class="ff"><label>Gmail App Password</label><input class="inp" type="password" id="mPass"></div>
+      <div class="ff full"><label>Mail Webhook URL (if using Webhook mode)</label><input class="inp" type="url" id="mHook"></div>
+      <div class="ff full"><button type="submit" class="btn btn-em" style="justify-self:start"><i class="fas fa-envelope"></i> Save Mail Settings</button></div>
+    </form>
+  </div>
+</div>
+
+<div class="spanel" id="p-ai">
+  <div class="card"><div class="card-h"><h3>AI Agent &amp; Knowledge Base</h3></div>
+    <form id="aiForm" class="fgrid">
+      <div class="ff"><label>AI Provider</label><select class="sel" id="aProv"><option value="gemini">Google Gemini</option><option value="openai">OpenAI</option></select></div>
+      <div class="ff"><label>Model</label><input class="inp" id="aModel" value="gemini-3.5-flash-lite"></div>
+      <div class="ff full"><label>AI API Key</label><input class="inp" type="password" id="aKey"></div>
+      <div class="ff full"><label>Business Knowledge Base</label><textarea class="txt" id="aKb" rows="4"></textarea></div>
+      <div class="ff full"><button type="submit" class="btn btn-p" style="justify-self:start"><i class="fas fa-robot"></i> Save AI Settings</button></div>
+    </form>
+  </div>
+</div>
+
+<div class="spanel" id="p-workspace">
+  <div class="card"><div class="card-h"><h3>Workspaces</h3><button class="btn btn-p btn-sm" id="btnNewComp">+ New Workspace</button></div><div class="grid-3" id="compGrid"></div></div>
+</div>
+</div>
+  </div>
+</div>
+<script src="js/config.js"></script><script src="js/db.js"></script><script src="js/layout.js"></script>
+<script>
+
+(async () => {
+  const { companyId, companies, setCompanyId } = await NexusUI.bootPage("settings", "Settings");
+  if (!companyId) return;
+  document.querySelectorAll(".stab").forEach((b) => {
+    b.onclick = () => {
+      document.querySelectorAll(".stab").forEach((x) => x.classList.remove("on"));
+      document.querySelectorAll(".spanel").forEach((x) => x.classList.remove("on"));
+      b.classList.add("on"); document.getElementById("p-" + b.dataset.t).classList.add("on");
+    };
+  });
+
+  const s = await NexoraDB.fetchSettings(companyId);
+  document.getElementById("wWabaId").value = s.wp_waba_id || "";
+  document.getElementById("wPhoneId").value = s.wp_phone_id || "";
+  document.getElementById("wVer").value = s.wp_api_version || "v26.0";
+  document.getElementById("wVerify").value = s.wp_verify_token || "nexora_verify_123";
+  document.getElementById("wToken").value = s.wp_access_token || "";
+  document.getElementById("wCb").textContent = `${location.origin}/api/whatsapp-webhook?company_id=${companyId}`;
+
+  document.getElementById("mProv").value = s.mail_provider || "gmail_smtp";
+  document.getElementById("mFrom").value = s.mail_from_name || "";
+  document.getElementById("mUser").value = s.gmail_user || "";
+  document.getElementById("mPass").value = s.gmail_app_password || "";
+  document.getElementById("mHook").value = s.mail_webhook_url || "";
+
+  document.getElementById("aProv").value = s.ai_provider || "gemini";
+  document.getElementById("aModel").value = s.ai_model || "gemini-3.5-flash-lite";
+  document.getElementById("aKey").value = s.ai_api_key || "";
+  document.getElementById("aKb").value = s.ai_knowledge_base || "";
+
+  document.getElementById("wabaForm").onsubmit = async (e) => {
+    e.preventDefault();
+    await NexoraDB.saveSettings(companyId, { wp_waba_id: document.getElementById("wWabaId").value.trim(), wp_phone_id: document.getElementById("wPhoneId").value.trim(), wp_api_version: document.getElementById("wVer").value.trim(), wp_verify_token: document.getElementById("wVerify").value.trim(), wp_access_token: document.getElementById("wToken").value.trim() });
+    NexusUI.toast("Meta WABA settings saved!");
+  };
+  document.getElementById("mailForm").onsubmit = async (e) => {
+    e.preventDefault();
+    await NexoraDB.saveSettings(companyId, { mail_provider: document.getElementById("mProv").value, mail_from_name: document.getElementById("mFrom").value.trim(), gmail_user: document.getElementById("mUser").value.trim(), gmail_app_password: document.getElementById("mPass").value.trim(), mail_webhook_url: document.getElementById("mHook").value.trim() });
+    NexusUI.toast("Mail settings saved!");
+  };
+  document.getElementById("aiForm").onsubmit = async (e) => {
+    e.preventDefault();
+    await NexoraDB.saveSettings(companyId, { ai_provider: document.getElementById("aProv").value, ai_model: document.getElementById("aModel").value.trim(), ai_api_key: document.getElementById("aKey").value.trim(), ai_knowledge_base: document.getElementById("aKb").value.trim() });
+    NexusUI.toast("AI settings saved!");
+  };
+
+  document.getElementById("compGrid").innerHTML = companies.map((c) => `<div class="card"><b>${NexusUI.esc(c.name)}</b><div style="font-size:11px;color:var(--muted);margin:4px 0 10px">${NexusUI.esc(c.industry)}</div><button class="btn ${c.id === companyId ? "btn-g" : "btn-p"} btn-sm" data-sw="${c.id}">${c.id === companyId ? "Active" : "Switch →"}</button></div>`).join("");
+  document.querySelectorAll("[data-sw]").forEach((b) => { b.onclick = () => setCompanyId(b.dataset.sw); });
+  document.getElementById("btnNewComp").onclick = async () => { const n = prompt("Workspace Name:"); if (!n?.trim()) return; const c = await NexoraDB.createCompany({ name: n.trim(), industry: "Universal", plan: "Pro" }); setCompanyId(c.id); };
+})();
+
+</script>
+</body>
+</html>

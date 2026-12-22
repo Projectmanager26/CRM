@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>NexusCRM · Email Inbox</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,600;14..32,700;14..32,800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+<link rel="stylesheet" href="css/styles.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+<div class="shell">
+  <aside id="appSidebar"></aside>
+  <div class="main">
+    <div id="appTopbar"></div>
+    <div class="page">
+<div class="pg-head">
+  <div><h2>Email Inbox</h2><p>Gmail SMTP / IMAP sync and AI-assisted email threads.</p></div>
+  <button class="btn btn-p btn-sm" id="btnSyncMail"><i class="fas fa-sync"></i> Sync Gmail Inbox</button>
+</div>
+<div class="inbox">
+  <div class="inb-list"><div class="inb-scroll" id="convList"></div></div>
+  <div class="inb-chat">
+    <div class="chat-head"><div><h4 id="chatName">Select a lead</h4><p id="chatSub" style="font-size:11px;color:var(--muted)"></p></div></div>
+    <div class="chat-body" id="chatBody"></div>
+    <form class="chat-compose" id="chatForm">
+      <div style="display:flex;gap:8px"><input class="inp" id="chatSubject" placeholder="Subject…" required><button type="button" class="btn btn-p btn-sm" id="btnAiDraft"><i class="fas fa-wand-magic-sparkles"></i> AI Draft</button></div>
+      <div style="display:flex;gap:8px"><input class="inp" id="chatInput" placeholder="Write email reply…" required><button type="submit" class="btn btn-em"><i class="fas fa-paper-plane"></i> Send</button></div>
+    </form>
+  </div>
+</div>
+</div>
+  </div>
+</div>
+<script src="js/config.js"></script><script src="js/db.js"></script><script src="js/layout.js"></script>
+<script>
+
+(async () => {
+  const { companyId } = await NexusUI.bootPage("email-inbox", "Email Inbox");
+  if (!companyId) return;
+  let leads = [], activeId = null;
+  async function load() {
+    leads = (await NexoraDB.fetchLeads(companyId)).filter((l) => l.email);
+    if (!activeId && leads.length) activeId = leads[0].id;
+    document.getElementById("convList").innerHTML = leads.map((l) => `<div class="conv ${l.id === activeId ? "on" : ""}" data-id="${l.id}"><strong>${NexusUI.esc(l.name)}</strong><div style="font-size:11px;color:var(--muted)">${NexusUI.esc(l.email)}</div></div>`).join("") || '<div class="empty">No leads with email.</div>';
+    document.querySelectorAll(".conv").forEach((el) => { el.onclick = () => { activeId = el.dataset.id; load(); }; });
+    const l = leads.find((x) => x.id === activeId); if (!l) return;
+    document.getElementById("chatName").textContent = l.name; document.getElementById("chatSub").textContent = l.email;
+    const msgs = await NexoraDB.fetchMessages(l.id, null, "email");
+    document.getElementById("chatBody").innerHTML = msgs.map((m) => `<div class="bubble ${m.direction === "inbound" ? "in" : "out"}">${m.subject ? `<b>${NexusUI.esc(m.subject)}</b><br>` : ""}${NexusUI.esc(m.body)}<span class="bt">${NexusUI.fmtTime(m.created_at)}</span></div>`).join("") || '<div class="empty">No emails yet.</div>';
+  }
+  document.getElementById("btnSyncMail").onclick = async () => {
+    const r = await fetch("/api/sync-emails", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId }) });
+    const d = await r.json().catch(() => ({}));
+    NexusUI.toast(d.ok ? `Synced ${d.synced || 0} emails` : (d.error || "Sync failed"), d.ok ? "ok" : "err"); load();
+  };
+  document.getElementById("btnAiDraft").onclick = async () => {
+    const l = leads.find((x) => x.id === activeId); if (!l) return;
+    const r = await fetch("/api/ai-reply", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId, channel: "email", lead: l }) });
+    const d = await r.json().catch(() => ({}));
+    if (d.ok) document.getElementById("chatInput").value = d.reply; else NexusUI.toast(d.error || "AI error", "err");
+  };
+  document.getElementById("chatForm").onsubmit = async (e) => {
+    e.preventDefault(); const l = leads.find((x) => x.id === activeId); if (!l) return;
+    const subject = document.getElementById("chatSubject").value.trim(), body = document.getElementById("chatInput").value.trim();
+    const r = await fetch("/api/send-email", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId, to: l.email, subject, body }) });
+    const d = await r.json().catch(() => ({}));
+    await NexoraDB.logMessage(companyId, { lead_id: l.id, channel: "email", direction: "outbound", recipient: l.email, subject, body, status: d.ok ? "sent" : "failed" });
+    document.getElementById("chatInput").value = ""; NexusUI.toast(d.ok ? "Email sent!" : (d.error || "Logged"), d.ok ? "ok" : "err"); load();
+  };
+  load();
+})();
+
+</script>
+</body>
+</html>

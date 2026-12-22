@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>NexusCRM · Pipelines</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,600;14..32,700;14..32,800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+<link rel="stylesheet" href="css/styles.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+<div class="shell">
+  <aside id="appSidebar"></aside>
+  <div class="main">
+    <div id="appTopbar"></div>
+    <div class="page">
+<div class="pg-head">
+  <div><h2>Sales Pipelines</h2><p>Drag cards across stages to trigger FlowForge stage workflows.</p></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <select class="sel" id="pipeSelect" style="width:auto;min-width:210px"></select>
+    <button class="btn btn-g btn-sm" id="btnNewStage">+ Stage</button>
+    <button class="btn btn-p btn-sm" id="btnNewPipe">+ New Pipeline</button>
+  </div>
+</div>
+<div class="kanban" id="kanban"></div>
+</div>
+  </div>
+</div>
+<script src="js/config.js"></script><script src="js/db.js"></script><script src="js/layout.js"></script>
+<script>
+
+(async () => {
+  const { companyId } = await NexusUI.bootPage("pipelines", "Pipelines");
+  if (!companyId) return;
+  let pipelines = [], stages = [], leads = [], activePipeId = null;
+
+  async function load() {
+    [pipelines, stages, leads] = await Promise.all([NexoraDB.fetchPipelines(companyId), NexoraDB.fetchStages(companyId), NexoraDB.fetchLeads(companyId)]);
+    if (!activePipeId || !pipelines.some((p) => p.id === activePipeId)) activePipeId = pipelines[0]?.id || null;
+    const sel = document.getElementById("pipeSelect");
+    sel.innerHTML = pipelines.map((p) => `<option value="${p.id}">${NexusUI.esc(p.name)}</option>`).join("") || '<option value="">No Pipelines</option>';
+    if (activePipeId) sel.value = activePipeId;
+    render();
+  }
+
+  function render() {
+    const pStages = stages.filter((s) => s.pipeline_id === activePipeId);
+    const pLeads = leads.filter((l) => l.pipeline_id === activePipeId);
+    document.getElementById("kanban").innerHTML = pStages.map((st) => {
+      const ds = pLeads.filter((l) => l.stage_id === st.id);
+      return `<div class="kcol" data-stage="${st.id}"><div class="kcol-h"><span class="st"><span class="dot" style="background:${st.color || "#6366f1"}"></span>${NexusUI.esc(st.name)}</span><span>${ds.length}</span></div>
+        <div class="kcol-sum">${NexusUI.money(ds.reduce((a, l) => a + Number(l.deal_value || 0), 0))}</div>
+        ${ds.map((l) => `<div class="kcard" draggable="true" data-id="${l.id}"><div class="kc-title">${NexusUI.esc(l.name)}</div><div class="kc-amt">${NexusUI.money(l.deal_value)}</div><div style="font-size:11px;color:var(--muted)">${NexusUI.esc(l.phone || l.email || "")}</div></div>`).join("")}
+      </div>`;
+    }).join("") || '<div class="empty">Create a pipeline to start.</div>';
+
+    let dragId = null;
+    document.querySelectorAll(".kcard").forEach((c) => { c.ondragstart = () => { dragId = c.dataset.id; }; });
+    document.querySelectorAll(".kcol").forEach((col) => {
+      col.ondragover = (e) => { e.preventDefault(); col.classList.add("drag-over"); };
+      col.ondragleave = () => col.classList.remove("drag-over");
+      col.ondrop = async (e) => {
+        e.preventDefault(); col.classList.remove("drag-over");
+        const l = leads.find((x) => x.id === dragId); if (!l || l.stage_id === col.dataset.stage) return;
+        const stName = stages.find((s) => s.id === col.dataset.stage)?.name || "";
+        await NexoraDB.updateLead(l.id, { stage_id: col.dataset.stage });
+        fetch("/api/trigger-workflow", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId, triggerType: "stage_change", leadId: l.id, leadName: l.name, stageName: stName }) }).catch(() => {});
+        NexusUI.toast(`Moved ${l.name} → ${stName}`); load();
+      };
+    });
+  }
+
+  document.getElementById("pipeSelect").onchange = (e) => { activePipeId = e.target.value; render(); };
+  document.getElementById("btnNewStage").onclick = async () => { const n = prompt("Stage name:"); if (!n?.trim() || !activePipeId) return; await NexoraDB.addStage(companyId, activePipeId, n.trim(), "#a855f7"); load(); };
+  document.getElementById("btnNewPipe").onclick = async () => { const n = prompt("Pipeline name:"); if (!n?.trim()) return; const p = await NexoraDB.createPipeline(companyId, { name: n.trim() }); activePipeId = p.id; load(); };
+  load();
+})();
+
+</script>
+</body>
+</html>

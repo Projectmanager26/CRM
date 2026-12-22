@@ -1,61 +1,55 @@
 const { ImapFlow } = require("imapflow");
-const { sbGet, sbPost, sbPatch, fetchChannels, createNotification } = require("./_db");
-const { executeDueWorkflows } = require("./run-workflows");
+const { sbGet, sbPost, fetchCompanySettings, createNotification } = require("./_db");
 
-function extractTextFromSource(rawBuf) {
+function extractText(rawBuf) {
   const raw = rawBuf ? rawBuf.toString("utf8") : "";
-  if (!raw) return "";
   const idx = raw.search(/\r?\n\r?\n/);
   let body = idx !== -1 ? raw.slice(idx).trim() : raw;
-  body = body.replace(/<style[\s\S]*?<\/style>/gi, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-  return body.slice(0, 1500) || "[Email body]";
+  return body.replace(/<style[\s\S]*?<\/style>/gi, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 1500) || "[Email body]";
 }
 
 module.exports = async function handler(req, res) {
   if (req.method !== "POST" && req.method !== "GET") return res.status(405).json({ ok: false, error: "Method not allowed" });
   try {
-    const companyId = req.body?.companyId || req.query.company_id || null;
+    const companyId = req.body?.companyId || req.query.company_id;
     if (!companyId) return res.status(400).json({ ok: false, error: "companyId required." });
-    const channels = (await fetchChannels(companyId, "email")).filter((c) => c.provider === "gmail_smtp" && c.config?.gmail_user && c.config?.gmail_app_password);
-    if (!channels.length) return res.status(200).json({ ok: true, synced: 0 });
-    let totalSynced = 0;
-    for (const ch of channels) {
-      const user = String(ch.config.gmail_user).trim(), pass = String(ch.config.gmail_app_password).trim();
-      const client = new ImapFlow({ host: "imap.gmail.com", port: 993, secure: true, auth: { user, pass }, logger: false });
+    const s = await fetchCompanySettings(companyId);
+    const user = String(s?.gmail_user || "").trim(), pass = String(s?.gmail_app_password || "").trim();
+    if (!user || !pass) return res.status(400).json({ ok: false, error: "Gmail credentials missing in Settings -> Mail." });
+
+    const client = new ImapFlow({ host: "imap.gmail.com", port: 993, secure: true, auth: { user, pass }, logger: false });
+    let synced = 0;
+    try {
+      await client.connect();
+      const lock = await client.getMailboxLock("INBOX");
       try {
-        await client.connect();
-        const lock = await client.getMailboxLock("INBOX");
-        try {
-          const total = client.mailbox.exists || 0;
-          if (total > 0) {
-            const start = Math.max(1, total - 11);
-            for await (const msg of client.fetch(`${start}:*`, { envelope: true, uid: true, source: true })) {
-              const fromObj = msg.envelope?.from?.[0];
-              const fromEmail = String(fromObj?.address || "").trim().toLowerCase();
-              if (!fromEmail || fromEmail === user.toLowerCase()) continue;
-              const extId = `gmail:${ch.id}:${msg.envelope?.messageId || msg.uid}`;
-              const dup = await sbGet(`nexora_messages?company_id=eq.${companyId}&external_id=eq.${encodeURIComponent(extId)}&limit=1`);
-              if (dup.length) continue;
-              const fromName = fromObj?.name || fromEmail.split("@")[0];
-              const subject = msg.envelope?.subject || "(No Subject)";
-              const textBody = extractTextFromSource(msg.source);
-              let lead = (await sbGet(`nexora_leads?company_id=eq.${companyId}&email=ilike.${encodeURIComponent(fromEmail)}&limit=1`))[0] || null;
-              if (!lead) {
-                const st = (await sbGet(`nexora_stages?company_id=eq.${companyId}&order=position.asc&limit=1`))[0];
-                lead = await sbPost("nexora_leads", { company_id: companyId, pipeline_id: st?.pipeline_id || null, stage_id: st?.id || null, name: fromName, email: fromEmail, source: `Email (${ch.label})`, assigned_type: "ai", assigned_name: "AI Agent", lead_score: 55 });
-              }
-              if (lead?.id) {
-                await sbPost("nexora_messages", { company_id: companyId, lead_id: lead.id, channel: "email", channel_id: ch.id, channel_label: ch.label, direction: "inbound", recipient: fromEmail, subject, body: textBody, status: "received", external_id: extId });
-                await createNotification(companyId, { icon: "fa-envelope", color: "#ea4335", text: `<b>${fromName}</b>: ${subject}` });
-                totalSynced++;
-              }
+        const total = client.mailbox.exists || 0;
+        if (total > 0) {
+          for await (const msg of client.fetch(`${Math.max(1, total - 11)}:*`, { envelope: true, uid: true, source: true })) {
+            const fromObj = msg.envelope?.from?.[0];
+            const fromEmail = String(fromObj?.address || "").trim().toLowerCase();
+            if (!fromEmail || fromEmail === user.toLowerCase()) continue;
+            const extId = `gmail:${msg.envelope?.messageId || msg.uid}`;
+            const dup = await sbGet(`nexora_messages?company_id=eq.${companyId}&external_id=eq.${encodeURIComponent(extId)}&limit=1`);
+            if (dup.length) continue;
+            const fromName = fromObj?.name || fromEmail.split("@")[0];
+            const subject = msg.envelope?.subject || "(No Subject)";
+            const textBody = extractText(msg.source);
+            let lead = (await sbGet(`nexora_leads?company_id=eq.${companyId}&email=ilike.${encodeURIComponent(fromEmail)}&limit=1`))[0] || null;
+            if (!lead) {
+              const st = (await sbGet(`nexora_stages?company_id=eq.${companyId}&order=position.asc&limit=1`))[0];
+              lead = await sbPost("nexora_leads", { company_id: companyId, pipeline_id: st?.pipeline_id || null, stage_id: st?.id || null, name: fromName, email: fromEmail, source: "Gmail Sync", assigned_type: "ai", assigned_name: "AI Agent" });
+            }
+            if (lead?.id) {
+              await sbPost("nexora_messages", { company_id: companyId, lead_id: lead.id, channel: "email", channel_label: user, direction: "inbound", recipient: fromEmail, subject, body: textBody, status: "received", external_id: extId });
+              await createNotification(companyId, { icon: "fa-envelope", color: "#ea4335", text: `<b>${fromName}</b>: ${subject}` });
+              synced++;
             }
           }
-        } finally { lock.release(); }
-        await client.logout();
-        await sbPatch(`nexora_channels?id=eq.${ch.id}`, { last_synced_at: new Date().toISOString() });
-      } catch { try { await client.logout(); } catch {} }
-    }
-    return res.status(200).json({ ok: true, synced: totalSynced });
+        }
+      } finally { lock.release(); }
+      await client.logout();
+    } catch (e) { try { await client.logout(); } catch {} return res.status(500).json({ ok: false, error: e.message }); }
+    return res.status(200).json({ ok: true, synced });
   } catch (err) { return res.status(500).json({ ok: false, error: err.message }); }
 };

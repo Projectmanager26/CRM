@@ -1,44 +1,7 @@
 <!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>NexusCRM · Feedback</title>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<style>
-*{margin:0;padding:0;box-sizing:border-box}
-body{font-family:'Inter',sans-serif;background:#f1f5f9;color:#0f172a;min-height:100vh;display:grid;place-items:center;padding:18px}
-.card{width:100%;max-width:430px;background:#fff;border:1px solid #e2e8f0;border-radius:22px;padding:28px;box-shadow:0 16px 40px -20px rgba(15,23,42,.15)}
-h1{font-size:20px;font-weight:700;margin-bottom:6px}p{font-size:13px;color:#64748b;margin-bottom:16px}
-.stars{display:flex;gap:8px;margin:8px 0 14px}.star{font-size:28px;background:none;border:none;color:#cbd5e1;cursor:pointer}.star.on{color:#f59e0b}
-label{display:block;font-size:12px;color:#475569;font-weight:600;margin:10px 0 5px}
-input,textarea{width:100%;padding:10px 12px;border-radius:10px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;font-family:inherit;font-size:13px}
-button.sub{width:100%;margin-top:16px;padding:11px;border:none;border-radius:11px;background:linear-gradient(135deg,#6366f1,#a855f7);color:#fff;font-weight:700;cursor:pointer}
-.st{margin-top:12px;padding:10px;border-radius:10px;font-size:13px;display:none}.st.ok{display:block;background:#10b98122;color:#047857}.st.err{display:block;background:#ef444422;color:#b91c1c}
-</style>
-</head>
-<body>
-<div class="card">
-  <h1>Rate Your Experience</h1><p>Share quick feedback.</p>
-  <form id="ff">
-    <label>Name *</label><input id="fn" required>
-    <label>Rating</label><div class="stars"><button type="button" class="star on" data-v="1">★</button><button type="button" class="star on" data-v="2">★</button><button type="button" class="star on" data-v="3">★</button><button type="button" class="star on" data-v="4">★</button><button type="button" class="star on" data-v="5">★</button></div>
-    <label>Comments</label><textarea id="fc" rows="3"></textarea>
-    <button type="submit" class="sub">Submit Feedback</button><div class="st" id="sm"></div>
-  </form>
-</div>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>NexusCRM · Feedback</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet"><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:'Inter',sans-serif;background:#f1f5f9;color:#0f172a;min-height:100vh;display:grid;place-items:center;padding:18px}.card{width:100%;max-width:420px;background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:26px}label{display:block;font-size:12px;font-weight:600;margin:10px 0 5px}input,textarea{width:100%;padding:10px;border-radius:10px;border:1px solid #cbd5e1}button{width:100%;margin-top:16px;padding:11px;border:none;border-radius:10px;background:#6366f1;color:#fff;font-weight:700;cursor:pointer}</style>
+</head><body><div class="card"><h1>Rate Your Experience</h1><form id="ff"><label>Name *</label><input id="fn" required><label>Rating (1-5)</label><input id="fr" type="number" min="1" max="5" value="5"><label>Comment</label><textarea id="fc"></textarea><button type="submit">Submit Feedback</button></form></div>
 <script src="js/config.js"></script><script src="js/db.js"></script>
-<script>
-(async function(){
-  window.NexoraDB.init();
-  const p=new URLSearchParams(location.search);if(p.get("name"))document.getElementById("fn").value=p.get("name");
-  let r=5;const ss=[...document.querySelectorAll(".star")];ss.forEach(s=>s.onclick=()=>{r=+s.dataset.v;ss.forEach(x=>x.classList.toggle("on",+x.dataset.v<=r));});
-  document.getElementById("ff").onsubmit=async e=>{
-    e.preventDefault();const sm=document.getElementById("sm");
-    try{let cid=p.get("company_id");if(!cid){cid=(await window.NexoraDB.fetchCompanies())[0]?.id;}await window.NexoraDB.createFeedback(cid,{ticket_id:p.get("ticket_id"),lead_id:p.get("lead_id"),customer_name:document.getElementById("fn").value,rating:r,comment:document.getElementById("fc").value});sm.textContent="Thank you!";sm.className="st ok";e.target.reset();}
-    catch(err){sm.textContent=err.message;sm.className="st err";}
-  };
-})();
-</script>
-</body>
-</html>
+<script>(async()=>{NexoraDB.init();const p=new URLSearchParams(location.search);if(p.get("name"))document.getElementById("fn").value=p.get("name");document.getElementById("ff").onsubmit=async e=>{e.preventDefault();const cid=p.get("company_id")||(await NexoraDB.fetchCompanies())[0]?.id;await NexoraDB.createFeedback(cid,{customer_name:document.getElementById("fn").value,rating:document.getElementById("fr").value,comment:document.getElementById("fc").value});alert("Thank you!");e.target.reset();};})();</script></body></html>

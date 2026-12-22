@@ -1,60 +1,7 @@
 <!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>NexusCRM · Inquiry Form</title>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<style>
-*{margin:0;padding:0;box-sizing:border-box}
-body{font-family:'Inter',sans-serif;background:#f1f5f9;color:#0f172a;min-height:100vh;display:grid;place-items:center;padding:18px}
-.card{width:100%;max-width:480px;background:#fff;border:1px solid #e2e8f0;border-radius:22px;padding:28px;box-shadow:0 16px 40px -20px rgba(15,23,42,.15)}
-h1{font-size:20px;font-weight:700;margin-bottom:6px}p{font-size:13px;color:#64748b;margin-bottom:16px}
-label{display:block;font-size:12px;color:#475569;font-weight:600;margin:11px 0 5px}
-input,select,textarea{width:100%;padding:10px 12px;border-radius:10px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;font-family:inherit;font-size:13px}
-button{width:100%;margin-top:16px;padding:11px;border:none;border-radius:11px;background:linear-gradient(135deg,#6366f1,#a855f7);color:#fff;font-weight:700;cursor:pointer}
-.st{margin-top:12px;padding:10px;border-radius:10px;font-size:13px;display:none}.st.ok{display:block;background:#10b98122;color:#047857}.st.err{display:block;background:#ef444422;color:#b91c1c}
-</style>
-</head>
-<body>
-<div class="card">
-  <h1 id="ft">Loading…</h1><p id="fd"></p>
-  <form id="pf">
-    <label>Full Name *</label><input id="cn" required placeholder="Your name">
-    <label>Phone / WhatsApp *</label><input id="cp" required placeholder="+91 98765 43210">
-    <label>Email</label><input id="ce" type="email" placeholder="you@company.com">
-    <label>Budget (₹)</label><input id="cv" type="number" min="0" placeholder="Optional">
-    <div id="cfw"></div>
-    <button type="submit" id="sb">Submit</button>
-    <div class="st" id="sm"></div>
-  </form>
-</div>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>NexusCRM · Inquiry Form</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet"><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:'Inter',sans-serif;background:#f1f5f9;color:#0f172a;min-height:100vh;display:grid;place-items:center;padding:18px}.card{width:100%;max-width:460px;background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:26px}label{display:block;font-size:12px;font-weight:600;margin:10px 0 5px}input{width:100%;padding:10px;border-radius:10px;border:1px solid #cbd5e1}button{width:100%;margin-top:16px;padding:11px;border:none;border-radius:10px;background:#6366f1;color:#fff;font-weight:700;cursor:pointer}</style>
+</head><body><div class="card"><h1 id="ft">Inquiry Form</h1><form id="pf"><label>Full Name *</label><input id="cn" required><label>Phone *</label><input id="cp" required><label>Email</label><input id="ce" type="email"><button type="submit">Submit</button></form></div>
 <script src="js/config.js"></script><script src="js/db.js"></script>
-<script>
-(async function(){
-  window.NexoraDB.init();
-  const p=new URLSearchParams(location.search), f=await window.NexoraDB.fetchFormById(p.get("form_id")||p.get("id"));
-  if(!f){document.getElementById("ft").textContent="Form Not Found";document.getElementById("pf").style.display="none";return;}
-  document.getElementById("ft").textContent=f.name;document.getElementById("fd").textContent=f.description||"";document.getElementById("sb").textContent=f.submit_label||"Submit";
-  const w=document.getElementById("cfw");
-  w.innerHTML=(f.fields||[]).map(x=>{
-    const r=x.required?"required":"", ph=x.placeholder||"";
-    let i=`<input type="${x.type||'text'}" data-k="${x.key}" placeholder="${ph}" ${r}>`;
-    if(x.type==="select"){const o=String(x.options||"").split(",").map(z=>z.trim()).filter(Boolean);i=`<select data-k="${x.key}" ${r}><option value="">${ph||'Select…'}</option>${o.map(z=>`<option>${z}</option>`).join("")}</select>`;}
-    else if(x.type==="textarea")i=`<textarea data-k="${x.key}" rows="3" placeholder="${ph}" ${r}></textarea>`;
-    return `<label>${x.label}${x.required?" *":""}</label>${i}`;
-  }).join("");
-  document.getElementById("pf").onsubmit=async e=>{
-    e.preventDefault();const sm=document.getElementById("sm");sm.className="st";
-    try{
-      const cf={};w.querySelectorAll("[data-k]").forEach(el=>cf[el.dataset.k]=el.value);
-      const sts=await window.NexoraDB.fetchStages(f.company_id), first=sts.find(s=>s.pipeline_id===f.pipeline_id)||sts[0];
-      const lead=await window.NexoraDB.createLead(f.company_id,{product_id:f.product_id,pipeline_id:f.pipeline_id||first?.pipeline_id,stage_id:first?.id,form_id:f.id,name:document.getElementById("cn").value,phone:document.getElementById("cp").value,email:document.getElementById("ce").value,deal_value:+document.getElementById("cv").value||0,source:p.get("source")||f.name,assigned_type:"auto",custom_fields:cf},true);
-      await window.NexoraDB.addActivity(f.company_id,lead.id,"note",`Submitted "${f.name}"`, "Form");
-      sm.textContent="Thank you! Inquiry received.";sm.className="st ok";e.target.reset();
-    }catch(err){sm.textContent=err.message;sm.className="st err";}
-  };
-})();
-</script>
-</body>
-</html>
+<script>(async()=>{NexoraDB.init();const p=new URLSearchParams(location.search),f=await NexoraDB.fetchFormById(p.get("form_id"));if(f)document.getElementById("ft").textContent=f.name;document.getElementById("pf").onsubmit=async e=>{e.preventDefault();const cid=f?.company_id||(await NexoraDB.fetchCompanies())[0]?.id;const lead=await NexoraDB.createLead(cid,{name:document.getElementById("cn").value,phone:document.getElementById("cp").value,email:document.getElementById("ce").value,source:f?.name||"Web Form"});fetch("/api/trigger-workflow",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({companyId:cid,triggerType:"new_lead",leadId:lead.id,leadName:lead.name})}).catch(()=>{});alert("Thank you! Inquiry received.");e.target.reset();};})();</script></body></html>

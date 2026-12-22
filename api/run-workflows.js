@@ -4,7 +4,7 @@ const {
 } = require("./_db");
 
 function resolveVars(text, lead, settings) {
-  const map = { customer_name: lead?.name || "Customer", deal_value: String(lead?.deal_value || 0), assigned_to: lead?.assigned_name || "Team" };
+  const map = { customer_name: lead?.name || "Customer", first_name: (lead?.name || "Customer").split(" ")[0], deal_value: String(lead?.deal_value || 0), assigned_to: lead?.assigned_name || "Team" };
   (settings?.dynamic_variables || []).forEach((v) => { if (v?.key) map[v.key] = v.value || ""; });
   return String(text || "").replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (m, k) => (Object.prototype.hasOwnProperty.call(map, k) ? map[k] : m));
 }
@@ -14,26 +14,9 @@ function addDelayMs(amount, unit) {
   return n * (unit === "weeks" ? 7 * 86400000 : unit === "days" ? 86400000 : unit === "hours" ? 3600000 : 60000);
 }
 
-async function resolveServerAssignment(companyId, lead, settings) {
-  const [rules, users] = await Promise.all([
-    sbGet(`nexora_assignment_rules?company_id=eq.${companyId}&active=eq.true&order=priority_order.asc`),
-    sbGet(`nexora_users?company_id=eq.${companyId}&active=eq.true`)
-  ]);
-  const matched = rules.find((r) => (!r.product_id || r.product_id === lead.product_id) && Number(lead.deal_value || 0) >= Number(r.min_deal_value || 0));
-  if (!matched || matched.strategy === "ai_agent" || !users.length) return { assigned_type: "ai", assigned_user_id: null, assigned_name: "AI Agent", ai_mode: "ai" };
-  if (matched.strategy === "specific_employee" && matched.target_user_id) {
-    const emp = users.find((u) => u.id === matched.target_user_id);
-    if (emp) return { assigned_type: "employee", assigned_user_id: emp.id, assigned_name: emp.name, ai_mode: "hybrid" };
-  }
-  const idx = Number(settings?.round_robin_index || 0) % users.length;
-  await sbPatch(`nexora_settings?company_id=eq.${companyId}`, { round_robin_index: idx + 1 });
-  return { assigned_type: "employee", assigned_user_id: users[idx].id, assigned_name: users[idx].name, ai_mode: "hybrid" };
-}
-
-async function executeDueWorkflows({ runId = null, incomingChannelId = null, incomingText = "", incomingRemoteJid = null } = {}) {
+async function executeDueWorkflows({ runId = null, incomingText = "" } = {}) {
   const { supaUrl, supaKey } = getSupabaseEnv();
   if (!supaUrl || !supaKey) return 0;
-
   const nowIso = new Date().toISOString();
   const query = runId
     ? `nexora_workflow_runs?id=eq.${encodeURIComponent(runId)}&limit=1`
@@ -51,12 +34,6 @@ async function executeDueWorkflows({ runId = null, incomingChannelId = null, inc
       const steps = Array.isArray(wf.steps) ? wf.steps : [];
       const logs = Array.isArray(run.logs) ? [...run.logs] : [];
       let idx = Number(run.current_step || 0), newStatus = "completed", nextRunAt = null;
-      let latestInbound = incomingText, latestChannelId = incomingChannelId, latestRemoteJid = incomingRemoteJid || lead.remote_jid || null;
-
-      if (!latestInbound && lead.id) {
-        const recent = await sbGet(`nexora_messages?lead_id=eq.${lead.id}&direction=eq.inbound&order=created_at.desc&limit=1`);
-        if (recent[0]) { latestInbound = recent[0].body || ""; if (!latestChannelId) latestChannelId = recent[0].channel_id || null; if (!latestRemoteJid) latestRemoteJid = recent[0].remote_jid || null; }
-      }
 
       while (idx < steps.length) {
         const step = steps[idx];
@@ -65,37 +42,32 @@ async function executeDueWorkflows({ runId = null, incomingChannelId = null, inc
           logs.push(`Scheduled delay: ${step.delay_value} ${step.delay_unit}`);
           idx++; newStatus = "waiting"; break;
         }
-        if (step.type === "assign" && lead.id) {
-          const a = await resolveServerAssignment(run.company_id, lead, settings);
-          await sbPatch(`nexora_leads?id=eq.${lead.id}`, a);
-          lead.assigned_name = a.assigned_name; logs.push(`Assigned to ${a.assigned_name}`);
-        } else if (step.type === "whatsapp" && (lead.phone || latestRemoteJid)) {
-          const msg = resolveVars(step.message, lead, settings);
-          const out = await sendWhatsAppMessage({ companyId: run.company_id, channelId: step.channel_id || latestChannelId || null, to: lead.phone, remoteJid: latestRemoteJid, message: msg });
-          await sbPost("nexora_messages", { company_id: run.company_id, lead_id: lead.id || null, channel: "whatsapp", channel_id: out.channel_id || null, channel_label: out.channel_label || "", direction: "outbound", recipient: lead.phone || "", remote_jid: latestRemoteJid, body: msg, status: out.ok ? "sent" : "failed" });
-          logs.push(out.ok ? `Sent WhatsApp: ${msg.slice(0, 50)}` : `WhatsApp error: ${out.error}`);
+        if (step.type === "whatsapp" && lead.phone) {
+          const templateObj = step.meta_template_name ? { name: step.meta_template_name, language: step.meta_language || "en_US", params: [lead.name || "Customer"] } : null;
+          const msg = resolveVars(step.message || "", lead, settings);
+          const out = await sendWhatsAppMessage({ companyId: run.company_id, to: lead.phone, message: msg, template: templateObj });
+          await sbPost("nexora_messages", { company_id: run.company_id, lead_id: lead.id || null, channel: "whatsapp", channel_label: "Meta WABA", direction: "outbound", recipient: lead.phone, body: templateObj ? `[Template: ${templateObj.name}] ${msg}` : msg, status: out.ok ? "sent" : "failed", external_id: out.messageId || "" });
+          logs.push(out.ok ? `Sent WABA message` : `WABA error: ${out.error}`);
         } else if (step.type === "email" && lead.email) {
-          const subj = resolveVars(step.subject || "Follow-up", lead, settings), msg = resolveVars(step.message, lead, settings);
-          const out = await sendEmailMessage({ companyId: run.company_id, channelId: step.channel_id || latestChannelId || null, to: lead.email, subject: subj, body: msg });
-          await sbPost("nexora_messages", { company_id: run.company_id, lead_id: lead.id || null, channel: "email", channel_id: out.channel_id || null, channel_label: out.channel_label || "", direction: "outbound", recipient: lead.email, subject: subj, body: msg, status: out.ok ? "sent" : "failed" });
+          const subj = resolveVars(step.subject || "Follow-up", lead, settings), msg = resolveVars(step.message || "", lead, settings);
+          const out = await sendEmailMessage({ companyId: run.company_id, to: lead.email, subject: subj, body: msg });
+          await sbPost("nexora_messages", { company_id: run.company_id, lead_id: lead.id || null, channel: "email", channel_label: "Email", direction: "outbound", recipient: lead.email, subject: subj, body: msg, status: out.ok ? "sent" : "failed" });
           logs.push(out.ok ? `Sent Email to ${lead.email}` : `Email error: ${out.error}`);
         } else if (step.type === "ai_reply" && lead.id) {
           const chType = step.channel || "whatsapp";
-          if (lead.ai_mode === "human") logs.push("AI Reply skipped (Human mode)");
-          else {
-            const varMap = {}; (settings?.dynamic_variables || []).forEach((v) => { if (v?.key) varMap[v.key] = v.value || ""; });
-            const ai = await generateAiReply({ companyId: run.company_id, channel: chType, lead, customerMessage: latestInbound, dynamicVars: varMap });
+          if (lead.ai_mode !== "human") {
+            const ai = await generateAiReply({ companyId: run.company_id, channel: chType, lead, customerMessage: incomingText });
             if (ai.ok && ai.reply) {
-              let sendOut = { ok: false, channel_id: null, channel_label: "" };
-              if (chType === "whatsapp" && (lead.phone || latestRemoteJid)) sendOut = await sendWhatsAppMessage({ companyId: run.company_id, channelId: step.channel_id || latestChannelId || null, to: lead.phone, remoteJid: latestRemoteJid, message: ai.reply });
-              else if (chType === "email" && lead.email) sendOut = await sendEmailMessage({ companyId: run.company_id, channelId: step.channel_id || latestChannelId || null, to: lead.email, subject: `Re: ${lead.name || "Inquiry"}`, body: ai.reply });
-              await sbPost("nexora_messages", { company_id: run.company_id, lead_id: lead.id, channel: chType, channel_id: sendOut.channel_id || null, channel_label: sendOut.channel_label || "", direction: "outbound", recipient: chType === "whatsapp" ? (lead.phone || "") : (lead.email || ""), remote_jid: latestRemoteJid, body: ai.reply, status: sendOut.ok ? "sent" : "logged", is_ai: true });
-              logs.push(`AI Reply (${chType}) ${sendOut.ok ? "sent" : "logged"}`);
-            } else logs.push(`AI skipped: ${ai.error || "no reply"}`);
+              const out = chType === "email" && lead.email
+                ? await sendEmailMessage({ companyId: run.company_id, to: lead.email, subject: `Re: ${lead.name}`, body: ai.reply })
+                : await sendWhatsAppMessage({ companyId: run.company_id, to: lead.phone, message: ai.reply });
+              await sbPost("nexora_messages", { company_id: run.company_id, lead_id: lead.id, channel: chType, direction: "outbound", recipient: chType === "email" ? lead.email : lead.phone, body: ai.reply, status: out.ok ? "sent" : "failed", is_ai: true });
+              logs.push(`AI Reply (${chType}) ${out.ok ? "sent" : "logged"}`);
+            }
           }
         } else if (step.type === "move_stage" && step.stage_id && lead.id) {
           await sbPatch(`nexora_leads?id=eq.${lead.id}`, { stage_id: step.stage_id });
-          logs.push("Moved stage");
+          logs.push("Moved deal stage");
         } else if (step.type === "webhook" && step.webhook_url) {
           await fetch(step.webhook_url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workflow: wf.name, lead, step }) }).catch(() => {});
           logs.push("Fired webhook");

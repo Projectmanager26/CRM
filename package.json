@@ -1,6 +1,6 @@
 {
-  "name": "nexus-crm-v6-5",
-  "version": "6.5.0",
+  "name": "nexus-crm-v7",
+  "version": "7.0.0",
   "private": true,
   "scripts": {
     "build": "node build.js"
