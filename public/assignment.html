@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>NexusCRM · Lead Assignment</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,600;14..32,700;14..32,800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/styles.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+<div class="app">
+  <aside id="appSidebar"></aside>
+  <div class="main">
+    <header id="appTopbar"></header>
+    <main class="page" id="assignRoot"></main>
+  </div>
+</div>
+<script src="js/config.js"></script>
+<script src="js/db.js"></script>
+<script src="js/engines.js"></script>
+<script src="js/layout.js"></script>
+<script>
+(async () => {
+  const { companyId } = await NexusUI.bootPage("assignment", "Lead Assignment");
+  if (!companyId) return;
+  const { esc, money, initials, icon, timeAgo, toast, openModal, closeModal, lockedState } = NexusUI;
+
+  let products = [], pipelines = [], stages = [], users = [], leads = [], forms = [], rules = [], logs = [];
+  let selProdId = null, selPipeId = null;
+
+  async function load() {
+    [products, pipelines, stages, users, leads, forms, rules, logs] = await Promise.all([
+      NexoraDB.fetchProducts(companyId),
+      NexoraDB.fetchPipelines(companyId),
+      NexoraDB.fetchStages(companyId),
+      NexoraDB.fetchUsers(companyId),
+      NexoraDB.fetchLeads(companyId),
+      NexoraDB.fetchForms(companyId),
+      NexoraDB.fetchAssignmentRules(companyId),
+      NexoraDB.fetchAssignmentLog(companyId)
+    ]);
+    if (!selProdId || !products.some((p) => p.id === selProdId)) selProdId = products[0]?.id || null;
+    const pp = pipelines.filter((p) => p.product_id === selProdId || !p.product_id);
+    if (!selPipeId || !pp.some((p) => p.id === selPipeId)) selPipeId = pp[0]?.id || null;
+    render();
+  }
+
+  function render() {
+    const root = document.getElementById("assignRoot");
+    if (!products.length) {
+      root.innerHTML = `<div class="page-head"><div><h1>Lead Assignment</h1><p>Route leads automatically to the right rep.</p></div></div>` +
+        lockedState({ title: "Add a product first", message: "Assignment rules are scoped to pipelines, which require a product.", ctaLabel: "Go to Products", ctaHref: "products.html", iconName: "product" });
+      return;
+    }
+    const prodPipes = pipelines.filter((p) => p.product_id === selProdId || !p.product_id);
+    if (!prodPipes.length) {
+      root.innerHTML = `<div class="page-head"><div><h1>Lead Assignment</h1></div>
+        <select class="select" style="width:200px" id="selProd">${products.map((p) => `<option value="${p.id}" ${p.id === selProdId ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></div>` +
+        lockedState({ title: "No pipeline for this product", message: "Create a pipeline first to set up assignment rules.", ctaLabel: "Go to Pipelines", ctaHref: "pipelines.html", iconName: "pipeline" });
+      document.getElementById("selProd").onchange = (e) => { selProdId = e.target.value; selPipeId = null; render(); };
+      return;
+    }
+
+    const pipe = prodPipes.find((p) => p.id === selPipeId) || prodPipes[0];
+    selPipeId = pipe.id;
+    const pRules = rules.filter((r) => r.pipeline_id === pipe.id).sort((a, b) => (a.priority || 99) - (b.priority || 99));
+    const pLogs = logs.filter((l) => !l.pipeline_id || l.pipeline_id === pipe.id).slice(0, 20);
+
+    root.innerHTML = `
+      <div class="page-head">
+        <div><h1>Lead Assignment</h1><p>${pRules.length} rule${pRules.length === 1 ? "" : "s"} · rules run in priority order, first match wins</p></div>
+        <div class="row">
+          <select class="select" style="width:190px" id="selProd">${products.map((p) => `<option value="${p.id}" ${p.id === selProdId ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
+          ${prodPipes.length > 1 ? `<select class="select" style="width:190px" id="selPipe">${prodPipes.map((p) => `<option value="${p.id}" ${p.id === selPipeId ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>` : ""}
+          <button class="btn primary" id="btnNewRule">${icon("plus")} New rule</button>
+        </div>
+      </div>
+
+      <div class="grid g2" style="margin-bottom:16px">
+        <div class="card"><div class="card-head"><h3>How assignment works</h3></div>
+          <div class="card-body" style="font-size:12.5px;color:var(--text-muted);line-height:1.7">
+            When a form submission or new deal enters <b>${esc(pipe.name)}</b>, the engine:
+            <ol style="margin:8px 0 0 18px">
+              <li>Loads all <b>active</b> rules sorted by <b>priority</b> (lower = first)</li>
+              <li>Checks optional conditions (form, source, min/max value)</li>
+              <li>Executes the first match: <b>Round Robin</b>, <b>Load Balanced</b>, <b>Manual</b>, or <b>Territory</b></li>
+              <li>Updates deal owner and writes to the assignment log</li>
+            </ol>
+          </div>
+        </div>
+        <div class="card"><div class="card-head"><h3>Team open deal load</h3></div>
+          <div class="card-body">
+            ${users.map((u) => {
+              const cnt = leads.filter((l) => !l.is_hidden && l.owner_id === u.id && NexusAssignment.isActiveDeal(l, stages)).length;
+              return `<div class="pipe-row">
+                <div class="avatar" style="width:24px;height:24px;font-size:10px">${esc(initials(u.name))}</div>
+                <div class="nm" style="width:auto;flex:1">${esc(u.name)} <span style="font-size:11px;color:var(--text-dim)">(${esc(u.role || "Rep")})</span></div>
+                <span class="badge b-gray">${cnt} open</span>
+              </div>`;
+            }).join("") || '<div class="hint">Add team members in Config → Team.</div>'}
+          </div>
+        </div>
+      </div>
+
+      ${!pRules.length ? `<div class="locked"><h3>No assignment rules yet</h3><p>Create a rule to automatically assign new deals in ${esc(pipe.name)}.</p><button class="btn primary" id="btnFirstRule">${icon("plus")} Create rule</button></div>`
+      : `<div class="card" style="margin-bottom:16px">
+          <div class="card-head"><h3>Rules for ${esc(pipe.name)}</h3></div>
+          <div class="card-body">${pRules.map(renderRuleCard).join("")}</div>
+        </div>`}
+
+      <div class="card">
+        <div class="card-head"><h3>Assignment log</h3><span class="sub">Last 20</span></div>
+        <div class="card-body" style="padding:0">
+          ${!pLogs.length ? '<div class="empty" style="padding:32px">No assignments logged yet. Submit a form or create a deal to test the engine.</div>'
+          : `<div class="tbl-wrap"><table><thead><tr><th>Deal</th><th>Rule</th><th>Assigned to</th><th>Time</th></tr></thead>
+            <tbody>${pLogs.map((l) => `<tr>
+              <td><b>${esc(l.deal_title || "—")}</b></td>
+              <td><span class="badge b-purple">${esc(l.rule_name || "—")}</span></td>
+              <td><div class="row" style="gap:7px"><div class="avatar" style="width:22px;height:22px;font-size:9px">${esc(initials(l.user_name))}</div>${esc(l.user_name || "—")}</div></td>
+              <td style="color:var(--text-muted)">${timeAgo(l.created_at)}</td>
+            </tr>`).join("")}</tbody></table></div>`}
+        </div>
+      </div>`;
+
+    document.getElementById("selProd").onchange = (e) => { selProdId = e.target.value; selPipeId = null; render(); };
+    const sp = document.getElementById("selPipe"); if (sp) sp.onchange = (e) => { selPipeId = e.target.value; render(); };
+    document.getElementById("btnNewRule").onclick = () => openRuleModal(null, pipe.id);
+    const bf = document.getElementById("btnFirstRule"); if (bf) bf.onclick = () => openRuleModal(null, pipe.id);
+    root.querySelectorAll("[data-toggle]").forEach((el) => {
+      el.onclick = async () => {
+        const r = rules.find((x) => x.id === el.dataset.toggle);
+        await NexoraDB.updateAssignmentRule(r.id, { active: !r.active });
+        toast(`Rule ${!r.active ? "activated" : "paused"}`, "info");
+        load();
+      };
+    });
+    root.querySelectorAll("[data-edit]").forEach((el) => { el.onclick = () => openRuleModal(rules.find((x) => x.id === el.dataset.edit), pipe.id); });
+    root.querySelectorAll("[data-del]").forEach((el) => {
+      el.onclick = async () => {
+        if (!confirm("Delete this assignment rule?")) return;
+        await NexoraDB.deleteAssignmentRule(el.dataset.del);
+        toast("Rule deleted", "info"); load();
+      };
+    });
+  }
+
+  function renderRuleCard(r) {
+    const c = r.config || {}, cond = r.conditions || {};
+    let cfgSummary = "";
+    if (r.rule_type === "round_robin") cfgSummary = `${(c.userIds || []).length} users in rotation`;
+    else if (r.rule_type === "load_balanced") cfgSummary = `${(c.userIds || []).length} users, picks least-loaded`;
+    else if (r.rule_type === "manual") cfgSummary = `Always → ${esc(users.find((u) => u.id === c.userId)?.name || "—")}`;
+    else if (r.rule_type === "territory") cfgSummary = `${Object.keys(c.territories || {}).length} territories mapped`;
+
+    const cp = [];
+    if (cond.formId) cp.push(`Form: ${esc(forms.find((f) => f.id === cond.formId)?.name || "—")}`);
+    if (cond.source) cp.push(`Source: ${esc(cond.source)}`);
+    if (cond.minValue) cp.push(`Value ≥ ${money(cond.minValue)}`);
+    if (cond.maxValue) cp.push(`Value ≤ ${money(cond.maxValue)}`);
+
+    return `<div class="rule-card ${r.active === false ? "off" : ""}">
+      <div class="rule-head">
+        <span class="priority-badge">P${r.priority || 99}</span>
+        <span class="rule-type-badge ${esc(r.rule_type)}">${icon(NexusAssignment.ruleTypeIcon(r.rule_type))} ${esc(NexusAssignment.ruleTypeLabel(r.rule_type))}</span>
+        <b style="font-size:13.5px">${esc(r.name)}</b>
+        <div style="margin-left:auto;display:flex;gap:6px;align-items:center">
+          <div class="switch ${r.active !== false ? "on" : ""}" data-toggle="${r.id}"></div>
+          <button class="btn icon sm" data-edit="${r.id}">${icon("edit")}</button>
+          <button class="btn icon sm danger" data-del="${r.id}">${icon("trash")}</button>
+        </div>
+      </div>
+      <div style="font-size:12px;color:var(--text-muted);line-height:1.6">
+        <div><b style="color:var(--text)">Config:</b> ${cfgSummary}</div>
+        <div><b style="color:var(--text)">Conditions:</b> ${cp.length ? cp.join(" · ") : "Always matches"}</div>
+      </div>
+    </div>`;
+  }
+
+  function ruleConfigFields(type, c = {}) {
+    if (type === "round_robin" || type === "load_balanced") {
+      const uids = c.userIds || [];
+      return `<label class="field"><span>Users in rotation <span class="req">*</span></span>
+        <div style="display:flex;flex-direction:column;gap:6px;padding:10px;background:var(--surface-2);border:1px solid var(--border);border-radius:8px">
+          ${users.map((u) => `<label class="check" style="margin:0"><input type="checkbox" class="rf-user" value="${u.id}" ${uids.includes(u.id) ? "checked" : ""}> ${esc(u.name)} <span style="color:var(--text-muted);font-size:11px">(${esc(u.role || "Rep")})</span></label>`).join("") || '<span class="hint">No users found. Add team members in Config → Team.</span>'}
+        </div></label>`;
+    }
+    if (type === "manual") {
+      return `<label class="field"><span>Assign to <span class="req">*</span></span>
+        <select class="select" id="rf_user"><option value="">— pick user —</option>${users.map((u) => `<option value="${u.id}" ${c.userId === u.id ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select></label>`;
+    }
+    if (type === "territory") {
+      const t = c.territories || {};
+      const countries = ["IN","US","GB","DE","CN","AE","AU","CA","FR","BR"];
+      return `<div class="field"><span style="display:block;font-size:12px;font-weight:600;color:var(--text-muted);margin-bottom:6px">Territories (country → user)</span>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          ${countries.map((co) => `<div class="row" style="gap:6px;flex-wrap:nowrap">
+            <span class="badge b-gray" style="min-width:38px;justify-content:center">${co}</span>
+            <select class="select rf-terr" data-country="${co}" style="flex:1"><option value="">— none —</option>${users.map((u) => `<option value="${u.id}" ${t[co] === u.id ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select>
+          </div>`).join("")}
+        </div>
+        <label class="field" style="margin-top:10px"><span>Fallback user</span><select class="select" id="rf_fallback"><option value="">— none —</option>${users.map((u) => `<option value="${u.id}" ${c.fallbackUserId === u.id ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select></label>
+      </div>`;
+    }
+    return "";
+  }
+
+  function openRuleModal(existing, pipelineId) {
+    const r = existing || { name: "", priority: 1, rule_type: "round_robin", config: { userIds: [] }, conditions: { formId: "", source: "", minValue: 0, maxValue: 0 } };
+    const pipeForms = forms.filter((f) => f.pipeline_id === pipelineId);
+    openModal({
+      title: existing ? "Edit assignment rule" : "New assignment rule",
+      width: 600,
+      body: `
+        <label class="field"><span>Rule name <span class="req">*</span></span><input class="input" id="rf_name" value="${esc(r.name)}" placeholder="e.g. Round Robin — SDR Team"></label>
+        <div class="grid g2">
+          <label class="field"><span>Priority (lower = first)</span><input class="input" type="number" id="rf_prio" value="${r.priority || 1}" min="1"></label>
+          <label class="field"><span>Type <span class="req">*</span></span>
+            <select class="select" id="rf_type">
+              ${[["round_robin","Round Robin"],["load_balanced","Load Balanced"],["manual","Manual"],["territory","Territory"]].map(([k, l]) => `<option value="${k}" ${r.rule_type === k ? "selected" : ""}>${l}</option>`).join("")}
+            </select></label>
+        </div>
+        <div id="rf_cfg">${ruleConfigFields(r.rule_type, r.config)}</div>
+        <hr style="border:none;border-top:1px solid var(--border);margin:14px 0">
+        <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:10px">Conditions (optional — all must match)</div>
+        <div class="grid g2">
+          <label class="field"><span>Form</span><select class="select" id="rf_form"><option value="">— Any form —</option>${pipeForms.map((f) => `<option value="${f.id}" ${r.conditions?.formId === f.id ? "selected" : ""}>${esc(f.name)}</option>`).join("")}</select></label>
+          <label class="field"><span>Source</span><select class="select" id="rf_src"><option value="">— Any source —</option>${["Form","Website","WhatsApp","Email","Referral","Ads","Event"].map((s) => `<option ${r.conditions?.source === s ? "selected" : ""}>${s}</option>`).join("")}</select></label>
+        </div>
+        <div class="grid g2">
+          <label class="field"><span>Min value</span><input class="input" type="number" id="rf_min" value="${r.conditions?.minValue || 0}" min="0"></label>
+          <label class="field"><span>Max value (0 = no limit)</span><input class="input" type="number" id="rf_max" value="${r.conditions?.maxValue || 0}" min="0"></label>
+        </div>`,
+      footer: `<button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" id="rf_save">${existing ? "Save changes" : "Create rule"}</button>`,
+      onMount: (root) => {
+        const typeSel = root.querySelector("#rf_type");
+        typeSel.onchange = () => { root.querySelector("#rf_cfg").innerHTML = ruleConfigFields(typeSel.value, r.config); };
+        root.querySelector("#rf_save").onclick = async () => {
+          const type = typeSel.value;
+          const config = {};
+          if (type === "round_robin" || type === "load_balanced") config.userIds = [...root.querySelectorAll(".rf-user:checked")].map((el) => el.value);
+          else if (type === "manual") config.userId = root.querySelector("#rf_user").value;
+          else if (type === "territory") {
+            config.territories = {};
+            root.querySelectorAll(".rf-terr").forEach((el) => { if (el.value) config.territories[el.dataset.country] = el.value; });
+            config.fallbackUserId = root.querySelector("#rf_fallback")?.value || "";
+          }
+          const draft = {
+            id: existing?.id, pipeline_id: pipelineId, name: root.querySelector("#rf_name").value.trim(),
+            priority: Number(root.querySelector("#rf_prio").value || 1), rule_type: type, active: existing ? existing.active : true,
+            pointer: existing?.pointer || 0, config,
+            conditions: {
+              formId: root.querySelector("#rf_form").value || "",
+              source: root.querySelector("#rf_src").value || "",
+              minValue: Number(root.querySelector("#rf_min").value || 0),
+              maxValue: Number(root.querySelector("#rf_max").value || 0)
+            }
+          };
+          const err = NexusValidators.assignment(draft);
+          if (err) { toast(err, "err"); return; }
+          try {
+            await NexoraDB.saveAssignmentRule(companyId, draft);
+            toast(existing ? "Rule updated" : "Rule created");
+            closeModal(); load();
+          } catch (e) { toast(e.message, "err"); }
+        };
+      }
+    });
+  }
+
+  load();
+})();
+</script>
+</body>
+</html>

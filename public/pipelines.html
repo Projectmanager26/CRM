@@ -2,134 +2,322 @@
 <html lang="en" data-theme="light">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>NexusCRM · Pipelines</title>
+<title>NexusCRM · Pipeline</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,600;14..32,700;14..32,800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
 <link rel="stylesheet" href="css/styles.css">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
-<div class="shell">
+<div class="app">
   <aside id="appSidebar"></aside>
   <div class="main">
-    <div id="appTopbar"></div>
-    <div class="page">
-<div class="pg-head">
-  <div><h2>Sales Pipelines</h2><p>Drag cards across stages to trigger FlowForge stage workflows.</p></div>
-  <div style="display:flex;gap:8px;flex-wrap:wrap">
-    <select class="sel" id="pipeSelect" style="width:auto;min-width:210px"></select>
-    <button class="btn btn-g btn-sm" id="btnNewStage">+ Stage</button>
-    <button class="btn btn-p btn-sm" id="btnNewPipe">+ New Pipeline</button>
+    <header id="appTopbar"></header>
+    <main class="page" id="pipeRoot"></main>
   </div>
 </div>
-<div class="kanban" id="kanban"></div>
-</div>
-  </div>
-</div>
-<script src="js/config.js"></script><script src="js/db.js"></script><script src="js/layout.js"></script>
+<script src="js/config.js"></script>
+<script src="js/db.js"></script>
+<script src="js/engines.js"></script>
+<script src="js/layout.js"></script>
 <script>
-
 (async () => {
-  const { companyId } = await NexusUI.bootPage("pipelines", "Pipelines");
+  const { companyId } = await NexusUI.bootPage("pipelines", "Pipeline");
   if (!companyId) return;
-  let pipelines = [], stages = [], leads = [], activePipeId = null;
+  const { esc, money, initials, icon, toast, openModal, closeModal, lockedState } = NexusUI;
+
+  const urlParams = new URLSearchParams(location.search);
+  let products = [], pipelines = [], stages = [], leads = [], users = [];
+  let selProdId = urlParams.get("product") || null, selPipeId = null;
 
   async function load() {
-    [pipelines, stages, leads] = await Promise.all([NexoraDB.fetchPipelines(companyId), NexoraDB.fetchStages(companyId), NexoraDB.fetchLeads(companyId)]);
-    if (!activePipeId || !pipelines.some((p) => p.id === activePipeId)) activePipeId = pipelines[0]?.id || null;
-    const sel = document.getElementById("pipeSelect");
-    sel.innerHTML = pipelines.map((p) => `<option value="${p.id}">${NexusUI.esc(p.name)}</option>`).join("") || '<option value="">No Pipelines</option>';
-    if (activePipeId) sel.value = activePipeId;
+    [products, pipelines, stages, leads, users] = await Promise.all([
+      NexoraDB.fetchProducts(companyId),
+      NexoraDB.fetchPipelines(companyId),
+      NexoraDB.fetchStages(companyId),
+      NexoraDB.fetchLeads(companyId),
+      NexoraDB.fetchUsers(companyId)
+    ]);
+    if (!selProdId || !products.some((p) => p.id === selProdId)) selProdId = products[0]?.id || null;
+    const pp = pipelines.filter((p) => p.product_id === selProdId || !p.product_id);
+    if (!selPipeId || !pp.some((p) => p.id === selPipeId)) selPipeId = pp[0]?.id || null;
     render();
   }
 
   function render() {
-    const pStages = stages.filter((s) => s.pipeline_id === activePipeId);
-    const pLeads = leads.filter((l) => l.pipeline_id === activePipeId && !l.is_hidden);
-    document.getElementById("kanban").innerHTML = pStages.map((st) => {
-      const ds = pLeads.filter((l) => l.stage_id === st.id);
-      return `<div class="kcol" data-stage="${st.id}"><div class="kcol-h"><span class="st"><span class="dot" style="background:${st.color || "#6366f1"}"></span>${NexusUI.esc(st.name)}</span><span>${ds.length}</span></div>
-        <div class="kcol-sum">${NexusUI.money(ds.reduce((a, l) => a + Number(l.deal_value || 0), 0))}</div>
-        ${ds.map((l) => `<div class="kcard" draggable="true" data-id="${l.id}"><div class="kc-title">${NexusUI.esc(l.name)}</div><div class="kc-amt">${NexusUI.money(l.deal_value)}</div><div style="font-size:11px;color:var(--muted)">${NexusUI.esc(l.phone || l.email || "")}</div></div>`).join("")}
+    const root = document.getElementById("pipeRoot");
+    if (!products.length) {
+      root.innerHTML = `<div class="page-head"><div><h1>Pipeline</h1><p>Manage deals across sales stages.</p></div></div>` +
+        lockedState({ title: "Add a product first", message: "Pipelines are tied to a product. Create a product to get started.", ctaLabel: "Go to Products", ctaHref: "products.html", iconName: "product" });
+      return;
+    }
+
+    const prodPipes = pipelines.filter((p) => p.product_id === selProdId || !p.product_id);
+    if (!prodPipes.length) {
+      root.innerHTML = `<div class="page-head"><div><h1>Pipeline</h1><p>${esc(products.find((p) => p.id === selProdId)?.name || "")}</p></div>
+        <select class="select" style="width:200px" id="selProd">${products.map((p) => `<option value="${p.id}" ${p.id === selProdId ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></div>
+        <div class="locked"><h3>No pipeline for this product</h3><p>Create a pipeline to start tracking deals.</p>
+          <button class="btn primary" id="btnFirstPipe">${icon("plus")} Create pipeline</button></div>`;
+      document.getElementById("selProd").onchange = (e) => { selProdId = e.target.value; selPipeId = null; render(); };
+      document.getElementById("btnFirstPipe").onclick = () => openNewPipelineModal();
+      return;
+    }
+
+    const pipe = prodPipes.find((p) => p.id === selPipeId) || prodPipes[0];
+    selPipeId = pipe.id;
+    const pStages = stages.filter((s) => s.pipeline_id === pipe.id).sort((a, b) => (a.position || 0) - (b.position || 0));
+    const pLeads = leads.filter((l) => !l.is_hidden && l.pipeline_id === pipe.id);
+    const totalVal = pLeads.reduce((s, l) => s + Number(l.deal_value || 0), 0);
+
+    root.innerHTML = `
+      <div class="page-head">
+        <div><h1>Pipeline</h1><p>${pLeads.length} deal${pLeads.length === 1 ? "" : "s"} · ${money(totalVal)} total value · drag cards to change stage</p></div>
+        <div class="row">
+          <select class="select" style="width:185px" id="selProd">${products.map((p) => `<option value="${p.id}" ${p.id === selProdId ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
+          ${prodPipes.length > 1 ? `<select class="select" style="width:185px" id="selPipe">${prodPipes.map((p) => `<option value="${p.id}" ${p.id === selPipeId ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>` : ""}
+          <button class="btn" id="btnNewPipe">${icon("plus")} New pipeline</button>
+          <button class="btn" id="btnStages">${icon("config")} Manage stages</button>
+          <button class="btn primary" id="btnAddDeal">${icon("plus")} Add deal</button>
+        </div>
+      </div>
+      <div class="kanban">
+        ${pStages.map((st) => {
+          const ds = pLeads.filter((l) => l.stage_id === st.id);
+          const sv = ds.reduce((s, l) => s + Number(l.deal_value || 0), 0);
+          return `<div class="kanban-col" data-stage="${st.id}">
+            <div class="kc-head">
+              <span class="dot" style="background:${esc(st.color || "#6366f1")}"></span>
+              <span>${esc(st.name)}</span>
+              <span class="cnt">${ds.length}</span>
+              <span class="tot">${money(sv)}</span>
+            </div>
+            ${ds.map((d) => {
+              const ow = users.find((u) => u.id === d.owner_id);
+              const ownerName = ow?.name || d.assigned_name || "Unassigned";
+              return `<div class="deal-card" draggable="true" data-id="${d.id}">
+                <div class="t">${esc(d.name)}</div>
+                <div class="v">${money(d.deal_value)}</div>
+                <div class="m">${icon("users")} ${esc(d.company || d.phone || d.email || "—")}</div>
+                <div class="m"><span class="avatar" style="width:18px;height:18px;font-size:8px">${esc(initials(ownerName))}</span> ${esc(ownerName)}<span style="margin-left:auto">${esc(d.source || "")}</span></div>
+              </div>`;
+            }).join("")}
+            <button class="add-deal" data-add-stage="${st.id}">+ Add deal</button>
+          </div>`;
+        }).join("")}
       </div>`;
-    }).join("") || '<div class="empty">Create a pipeline to start.</div>';
+
+    document.getElementById("selProd").onchange = (e) => { selProdId = e.target.value; selPipeId = null; render(); };
+    const sp = document.getElementById("selPipe"); if (sp) sp.onchange = (e) => { selPipeId = e.target.value; render(); };
+    document.getElementById("btnNewPipe").onclick = () => openNewPipelineModal();
+    document.getElementById("btnStages").onclick = () => openStagesModal(pipe, pStages);
+    document.getElementById("btnAddDeal").onclick = () => openDealModal(null, pipe, pStages, pStages[0]?.id);
+    root.querySelectorAll("[data-add-stage]").forEach((b) => { b.onclick = () => openDealModal(null, pipe, pStages, b.dataset.addStage); });
 
     let dragId = null;
-    document.querySelectorAll(".kcard").forEach((c) => { c.ondragstart = () => { dragId = c.dataset.id; }; });
-    document.querySelectorAll(".kcol").forEach((col) => {
-      col.ondragover = (e) => { e.preventDefault(); col.classList.add("drag-over"); };
-      col.ondragleave = () => col.classList.remove("drag-over");
-      col.ondrop = async (e) => {
+    root.querySelectorAll(".deal-card").forEach((card) => {
+      card.addEventListener("dragstart", (e) => { dragId = card.dataset.id; card.classList.add("dragging"); e.dataTransfer.setData("text/plain", dragId); });
+      card.addEventListener("dragend", () => card.classList.remove("dragging"));
+      card.addEventListener("click", () => { const d = leads.find((x) => x.id === card.dataset.id); if (d) openDealModal(d, pipe, pStages, d.stage_id); });
+    });
+    root.querySelectorAll(".kanban-col").forEach((col) => {
+      col.addEventListener("dragover", (e) => { e.preventDefault(); col.classList.add("drag-over"); });
+      col.addEventListener("dragleave", () => col.classList.remove("drag-over"));
+      col.addEventListener("drop", async (e) => {
         e.preventDefault(); col.classList.remove("drag-over");
-        const l = leads.find((x) => x.id === dragId); if (!l || l.stage_id === col.dataset.stage) return;
-        const stName = stages.find((s) => s.id === col.dataset.stage)?.name || "";
-        await NexoraDB.updateLead(l.id, { stage_id: col.dataset.stage });
-        fetch("/api/trigger-workflow", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId, triggerType: "stage_change", leadId: l.id, leadName: l.name, stageName: stName }) }).catch(() => {});
-        NexusUI.toast(`Moved ${l.name} → ${stName}`); load();
-      };
+        const id = dragId || e.dataTransfer.getData("text/plain");
+        const d = leads.find((x) => x.id === id);
+        if (!d || d.stage_id === col.dataset.stage) return;
+        const st = pStages.find((s) => s.id === col.dataset.stage);
+        await NexoraDB.updateLead(d.id, { stage_id: col.dataset.stage });
+        await NexoraDB.addActivity(companyId, d.id, "stage", `Deal <b>${esc(d.name)}</b> moved to <b>${esc(st?.name || "")}</b>`);
+        fetch("/api/trigger-workflow", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ companyId, triggerType: "stage_change", productId: selProdId, leadId: d.id, leadName: d.name, stageId: col.dataset.stage, stageName: st?.name || "" })
+        }).catch(() => {});
+        toast(`Moved to ${st?.name || "stage"}`);
+        load();
+      });
     });
   }
 
-  document.getElementById("pipeSelect").onchange = (e) => { activePipeId = e.target.value; render(); };
-  document.getElementById("btnNewStage").onclick = async () => { const n = prompt("Stage name:"); if (!n?.trim() || !activePipeId) return; await NexoraDB.addStage(companyId, activePipeId, n.trim(), "#a855f7"); load(); };
-  document.getElementById("btnNewPipe").onclick = () => window.openQuickPipelineModal(companyId, load);
+  function openDealModal(existing, pipe, pStages, defaultStageId) {
+    const isEdit = !!existing;
+    const d = existing || { name: "", deal_value: 0, stage_id: defaultStageId || pStages[0]?.id, owner_id: "", phone: "", email: "", company: "", country: "", source: "Website" };
+    const prod = products.find((p) => p.id === selProdId);
+    openModal({
+      title: isEdit ? "Edit deal" : "New deal",
+      width: 580,
+      body: `
+        <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:14px;font-size:12px">
+          <span style="color:var(--text-muted)">Product:</span> <b>${esc(prod?.name || "—")}</b> · <span style="color:var(--text-muted)">Pipeline:</span> <b>${esc(pipe.name)}</b>
+        </div>
+        <label class="field"><span>Deal / Lead title <span class="req">*</span></span><input class="input" id="df_title" value="${esc(d.name)}" placeholder="e.g. Acme — Annual Plan"></label>
+        <div class="grid g2">
+          <label class="field"><span>Value <span class="req">*</span></span><input class="input" type="number" id="df_val" value="${d.deal_value || 0}" min="0"></label>
+          <label class="field"><span>Stage <span class="req">*</span></span><select class="select" id="df_stage">${pStages.map((s) => `<option value="${s.id}" ${d.stage_id === s.id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></label>
+        </div>
+        <div class="grid g2">
+          <label class="field"><span>Phone / WhatsApp</span><input class="input" id="df_phone" value="${esc(d.phone || "")}"></label>
+          <label class="field"><span>Email</span><input class="input" type="email" id="df_email" value="${esc(d.email || "")}"></label>
+        </div>
+        <div class="grid g2">
+          <label class="field"><span>Company</span><input class="input" id="df_company" value="${esc(d.company || "")}"></label>
+          <label class="field"><span>Owner</span><select class="select" id="df_owner"><option value="">${isEdit ? "Unassigned" : "Auto-assign (use rules)"}</option>${users.map((u) => `<option value="${u.id}" ${d.owner_id === u.id ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select></label>
+        </div>
+        <div class="grid g2">
+          <label class="field"><span>Source</span><select class="select" id="df_src">${["Website","Referral","WhatsApp","Email","Ads","Event","Form","Manual"].map((s) => `<option ${d.source === s ? "selected" : ""}>${s}</option>`).join("")}</select></label>
+          <label class="field"><span>Country</span><input class="input" id="df_country" value="${esc(d.country || "")}" placeholder="IN / US / GB"></label>
+        </div>`,
+      footer: `${isEdit ? `<button class="btn danger" id="df_del">${icon("trash")} Delete</button><div style="flex:1"></div>` : ""}
+        <button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" id="df_save">${isEdit ? "Save changes" : "Create deal"}</button>`,
+      onMount: () => {
+        if (isEdit) document.getElementById("df_del").onclick = async () => { if (!confirm("Delete this deal?")) return; await NexoraDB.deleteLead(d.id); closeModal(); toast("Deal deleted", "info"); load(); };
+        document.getElementById("df_save").onclick = async () => {
+          const ownerId = document.getElementById("df_owner").value || null;
+          const ownerObj = users.find((u) => u.id === ownerId);
+          const draft = {
+            product_id: selProdId, product_name: prod?.name || "", pipeline_id: pipe.id,
+            stage_id: document.getElementById("df_stage").value,
+            owner_id: ownerId, assigned_name: ownerObj?.name || "Unassigned",
+            name: document.getElementById("df_title").value.trim(),
+            deal_value: Number(document.getElementById("df_val").value || 0),
+            phone: document.getElementById("df_phone").value.trim(),
+            email: document.getElementById("df_email").value.trim(),
+            company: document.getElementById("df_company").value.trim(),
+            country: document.getElementById("df_country").value.trim().toUpperCase(),
+            source: document.getElementById("df_src").value
+          };
+          const err = NexusValidators.deal(draft, pipelines, stages);
+          if (err) { toast(err, "err"); return; }
+          if (isEdit) {
+            await NexoraDB.updateLead(d.id, draft);
+            toast("Deal updated");
+          } else {
+            const created = await NexoraDB.createLead(companyId, draft);
+            if (!ownerId) {
+              const res = await NexusAssignment.assignAndLog(companyId, created, { source: draft.source, value: draft.deal_value, country: draft.country });
+              if (res?.user) toast(`Assigned to ${res.user.name} via ${res.rule.name}`, "info");
+            }
+            await NexoraDB.addActivity(companyId, created.id, "deal", `New deal <b>${esc(created.name)}</b> created (${money(created.deal_value)})`);
+            fetch("/api/trigger-workflow", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ companyId, triggerType: "new_lead", productId: selProdId, leadId: created.id, leadName: created.name })
+            }).catch(() => {});
+            toast("Deal created");
+          }
+          closeModal(); load();
+        };
+      }
+    });
+  }
+
+  function openNewPipelineModal() {
+    const presets = {
+      "Sales": [
+        { name: "New", color: "#3b82f6", stage_type: "open" },
+        { name: "Qualified", color: "#8b5cf6", stage_type: "open" },
+        { name: "Proposal", color: "#f59e0b", stage_type: "open" },
+        { name: "Closed Won", color: "#10b981", stage_type: "won" },
+        { name: "Closed Lost", color: "#ef4444", stage_type: "lost" }
+      ],
+      "Real Estate": [
+        { name: "New Lead", color: "#3b82f6", stage_type: "open" },
+        { name: "Site Visit", color: "#8b5cf6", stage_type: "open" },
+        { name: "Negotiation", color: "#f59e0b", stage_type: "open" },
+        { name: "Booked / Won", color: "#10b981", stage_type: "won" },
+        { name: "Dropped", color: "#ef4444", stage_type: "lost" }
+      ],
+      "SaaS": [
+        { name: "Discovery", color: "#3b82f6", stage_type: "open" },
+        { name: "Demo", color: "#8b5cf6", stage_type: "open" },
+        { name: "Trial", color: "#f59e0b", stage_type: "open" },
+        { name: "Subscribed", color: "#10b981", stage_type: "won" },
+        { name: "Churned / Lost", color: "#ef4444", stage_type: "lost" }
+      ]
+    };
+    let chosen = [...presets.Sales];
+    openModal({
+      title: "New pipeline",
+      body: `
+        <label class="field"><span>Product <span class="req">*</span></span><select class="select" id="np_prod">${products.map((p) => `<option value="${p.id}" ${p.id === selProdId ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>
+        <label class="field"><span>Pipeline name <span class="req">*</span></span><input class="input" id="np_name" placeholder="e.g. Starter Sales"></label>
+        <div class="field"><span style="display:block;font-size:12px;font-weight:600;color:var(--text-muted);margin-bottom:6px">1-Click Stage Preset</span>
+          <div class="row">${Object.keys(presets).map((k) => `<button type="button" class="btn sm" data-preset="${k}">${k}</button>`).join("")}</div>
+          <div id="np_chips" class="row" style="margin-top:10px;gap:6px"></div>
+        </div>`,
+      footer: `<button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" id="np_save">Create pipeline</button>`,
+      onMount: (root) => {
+        const renderChips = () => {
+          root.querySelector("#np_chips").innerHTML = chosen.map((s) => `<span class="badge ${s.stage_type === "won" ? "b-green" : s.stage_type === "lost" ? "b-red" : "b-blue"}">${esc(s.name)} (${s.stage_type})</span>`).join("");
+        };
+        renderChips();
+        root.querySelectorAll("[data-preset]").forEach((b) => {
+          b.onclick = () => { chosen = [...presets[b.dataset.preset]]; if (!root.querySelector("#np_name").value) root.querySelector("#np_name").value = b.dataset.preset + " Pipeline"; renderChips(); };
+        });
+        root.querySelector("#np_save").onclick = async () => {
+          const draft = { product_id: root.querySelector("#np_prod").value, name: root.querySelector("#np_name").value.trim(), stages: chosen };
+          const err = NexusValidators.pipeline(draft, products, pipelines);
+          if (err) { toast(err, "err"); return; }
+          const pipe = await NexoraDB.createPipeline(companyId, { name: draft.name, product_id: draft.product_id, stagesList: chosen });
+          selProdId = draft.product_id; selPipeId = pipe.id;
+          closeModal(); toast("Pipeline created"); load();
+        };
+      }
+    });
+  }
+
+  function openStagesModal(pipe, pStages) {
+    openModal({
+      title: `Manage stages — ${pipe.name}`,
+      width: 600,
+      body: `<div id="stList">${pStages.map((s) => `
+        <div class="row" style="margin-bottom:8px;flex-wrap:nowrap">
+          <input type="color" value="${esc(s.color || "#6366f1")}" class="input" style="width:44px;padding:2px;height:36px" data-st-col="${s.id}">
+          <input class="input" value="${esc(s.name)}" data-st-name="${s.id}" style="flex:1">
+          <select class="select" style="width:110px" data-st-type="${s.id}">
+            ${["open","won","lost"].map((t) => `<option ${((s.stage_type || "open") === t) ? "selected" : ""}>${t}</option>`).join("")}
+          </select>
+          <button class="btn icon sm danger" data-st-del="${s.id}" title="Delete">${icon("trash")}</button>
+        </div>`).join("")}</div>`,
+      footer: `<button class="btn" onclick="closeModal()">Close</button><button class="btn primary" id="btnAddSt">${icon("plus")} Add stage</button>`,
+      onMount: (root) => {
+        root.querySelectorAll("[data-st-col]").forEach((el) => { el.onchange = async () => { await NexoraDB.updateStage(el.dataset.stCol, { color: el.value }); load(); }; });
+        root.querySelectorAll("[data-st-name]").forEach((el) => { el.onchange = async () => { if (!el.value.trim()) return toast("Stage name required", "err"); await NexoraDB.updateStage(el.dataset.stName, { name: el.value.trim() }); load(); }; });
+        root.querySelectorAll("[data-st-type]").forEach((el) => {
+          el.onchange = async () => {
+            const st = pStages.find((x) => x.id === el.dataset.stType);
+            const curType = st.stage_type || "open";
+            if (curType === "won" && el.value !== "won" && pStages.filter((x) => (x.stage_type || "open") === "won").length <= 1) { el.value = "won"; return toast('Need at least one "won" stage', "err"); }
+            if (curType === "lost" && el.value !== "lost" && pStages.filter((x) => (x.stage_type || "open") === "lost").length <= 1) { el.value = "lost"; return toast('Need at least one "lost" stage', "err"); }
+            await NexoraDB.updateStage(el.dataset.stType, { stage_type: el.value });
+            load();
+          };
+        });
+        root.querySelectorAll("[data-st-del]").forEach((btn) => {
+          btn.onclick = async () => {
+            if (pStages.length <= 1) return toast("Need at least one stage", "err");
+            const st = pStages.find((x) => x.id === btn.dataset.stDel);
+            const t = st.stage_type || "open";
+            if (t === "won" && pStages.filter((x) => (x.stage_type || "open") === "won").length <= 1) return toast('Need at least one "won" stage', "err");
+            if (t === "lost" && pStages.filter((x) => (x.stage_type || "open") === "lost").length <= 1) return toast('Need at least one "lost" stage', "err");
+            const fallback = pStages.find((x) => x.id !== st.id);
+            const affected = leads.filter((l) => l.stage_id === st.id);
+            for (const l of affected) await NexoraDB.updateLead(l.id, { stage_id: fallback.id });
+            await NexoraDB.deleteStage(st.id);
+            toast("Stage deleted (deals moved to " + fallback.name + ")", "info");
+            closeModal(); load();
+          };
+        });
+        root.querySelector("#btnAddSt").onclick = async () => {
+          await NexoraDB.addStage(companyId, pipe.id, "New Stage", "#64748b", "open");
+          closeModal(); toast("Stage added"); load();
+        };
+      }
+    });
+  }
+
+  window.addEventListener("nexus-lead-created", () => load());
   load();
 })();
-
-
-// V7.2 Quick Pipeline Creator with 1-Click Presets
-window.openQuickPipelineModal = async function(companyId, onCreated) {
-  let stageList = ["New Inquiry", "Qualified", "Proposal", "Closed Won"];
-  const presets = {
-    "Sales": ["New Inquiry", "Qualified", "Proposal", "Negotiation", "Closed Won"],
-    "Real Estate": ["New Lead", "Site Visit", "Budget Verified", "Booked / Won"],
-    "SaaS": ["New Signup", "Live Demo", "Trial Active", "Subscribed"],
-    "Support": ["Open Ticket", "In Progress", "Waiting Customer", "Resolved"]
-  };
-  NexusUI.openModal(`
-    <div class="modal-h"><h3><i class="fas fa-columns" style="color:#6366f1"></i> Quick Create Pipeline</h3><button class="btn btn-g btn-sm" onclick="closeModal()"><i class="fas fa-times"></i></button></div>
-    <div style="display:grid;gap:10px;margin-top:10px">
-      <div><label class="lbl">1-Click Presets</label>
-        <div style="display:flex;gap:6px;flex-wrap:wrap">${Object.keys(presets).map(k => `<button type="button" class="btn btn-g btn-sm" data-preset="${k}">${k}</button>`).join("")}</div>
-      </div>
-      <div><label class="lbl">Pipeline Name *</label><input class="inp" id="qpName" placeholder="e.g. Sales Pipeline"></div>
-      <div><label class="lbl">Stages (Click × to remove, or add below)</label><div id="qpChips" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px"></div>
-        <div style="display:flex;gap:6px"><input class="inp" id="qpAddStageInp" placeholder="Add stage name..."><button type="button" class="btn btn-g btn-sm" id="qpAddStageBtn">Add</button></div>
-      </div>
-      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px">
-        <button class="btn btn-g" onclick="closeModal()">Cancel</button>
-        <button class="btn btn-p" id="qpSaveBtn"><i class="fas fa-check"></i> Create Pipeline</button>
-      </div>
-    </div>
-  `);
-  const renderChips = () => {
-    document.getElementById("qpChips").innerHTML = stageList.map((s, i) => `<span class="mode-pill" style="display:inline-flex;align-items:center;gap:6px">${NexusUI.esc(s)} <i class="fas fa-times" style="cursor:pointer" data-rm-st="${i}"></i></span>`).join("");
-    document.querySelectorAll("[data-rm-st]").forEach(el => el.onclick = () => { stageList.splice(+el.dataset.rmSt, 1); renderChips(); });
-  };
-  renderChips();
-  document.querySelectorAll("[data-preset]").forEach(b => b.onclick = () => {
-    document.getElementById("qpName").value = b.dataset.preset + " Pipeline";
-    stageList = [...presets[b.dataset.preset]];
-    renderChips();
-  });
-  document.getElementById("qpAddStageBtn").onclick = () => {
-    const v = document.getElementById("qpAddStageInp").value.trim();
-    if (v) { stageList.push(v); document.getElementById("qpAddStageInp").value = ""; renderChips(); }
-  };
-  document.getElementById("qpSaveBtn").onclick = async () => {
-    const name = document.getElementById("qpName").value.trim();
-    if (!name) return NexusUI.toast("Enter a pipeline name", "err");
-    const btn = document.getElementById("qpSaveBtn");
-    NexusUI.setBtnLoading(btn, true, "Creating...");
-    try {
-      await NexoraDB.createPipeline(companyId, { name, stagesList: stageList });
-      NexusUI.toast("Pipeline created!");
-      closeModal();
-      if (onCreated) onCreated(); else location.reload();
-    } catch (err) { NexusUI.toast(err.message, "err"); NexusUI.setBtnLoading(btn, false); }
-  };
-};
-
 </script>
 </body>
 </html>

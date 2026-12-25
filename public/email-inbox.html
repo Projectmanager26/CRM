@@ -2,96 +2,138 @@
 <html lang="en" data-theme="light">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>NexusCRM · Email Inbox</title>
+<title>NexusCRM · Mail</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,600;14..32,700;14..32,800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
 <link rel="stylesheet" href="css/styles.css">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
-<div class="shell">
+<div class="app">
   <aside id="appSidebar"></aside>
   <div class="main">
-    <div id="appTopbar"></div>
-    <div class="page">
-<div class="pg-head">
-  <div><h2>Email Inbox</h2><p>Gmail SMTP / IMAP sync and AI-assisted email threads.</p></div>
-  <button class="btn btn-p btn-sm" id="btnSyncMail"><i class="fas fa-sync"></i> Sync Gmail Inbox</button>
-</div>
-<div class="inbox">
-  <div class="inb-list"><div class="inb-scroll" id="convList"></div></div>
-  <div class="inb-chat">
-    <div class="chat-head"><div><h4 id="chatName">Select a lead</h4><p id="chatSub" style="font-size:11px;color:var(--muted)"></p></div><div style="display:flex;gap:8px;align-items:center" id="mailActions"></div></div>
-    <div class="chat-body" id="chatBody"></div>
-    <form class="chat-compose" id="chatForm">
-      <div style="display:flex;gap:8px"><input class="inp" id="chatSubject" placeholder="Subject…" required><button type="button" class="btn btn-p btn-sm" id="btnAiDraft"><i class="fas fa-wand-magic-sparkles"></i> AI Draft</button></div>
-      <div style="display:flex;gap:8px"><input class="inp" id="chatInput" placeholder="Write email reply…" required><button type="submit" class="btn btn-em"><i class="fas fa-paper-plane"></i> Send</button></div>
-    </form>
+    <header id="appTopbar"></header>
+    <main class="page" id="mailRoot"></main>
   </div>
 </div>
-</div>
-  </div>
-</div>
-<script src="js/config.js"></script><script src="js/db.js"></script><script src="js/layout.js"></script>
+<script src="js/config.js"></script>
+<script src="js/db.js"></script>
+<script src="js/engines.js"></script>
+<script src="js/layout.js"></script>
 <script>
-
 (async () => {
-  const { companyId } = await NexusUI.bootPage("email-inbox", "Email Inbox");
+  const { companyId } = await NexusUI.bootPage("email-inbox", "Mail");
   if (!companyId) return;
-  let leads = [], activeId = null;
+  const { esc, num, fmtTime, initials, icon, toast, openModal, closeModal } = NexusUI;
+
+  let tab = "inbox", leads = [], campaigns = [], activeId = null;
+
   async function load() {
-    leads = (await NexoraDB.fetchLeads(companyId)).filter((l) => l.email && !l.is_hidden);
-    if (!activeId && leads.length) activeId = leads[0].id;
-    document.getElementById("convList").innerHTML = leads.map((l) => `<div class="conv ${l.id === activeId ? "on" : ""}" data-id="${l.id}"><strong>${NexusUI.esc(l.name)}</strong><div style="font-size:11px;color:var(--muted)">${NexusUI.esc(l.email)}</div></div>`).join("") || '<div class="empty">No leads with email.</div>';
-    document.querySelectorAll(".conv").forEach((el) => { el.onclick = () => { activeId = el.dataset.id; load(); }; });
-    const l = leads.find((x) => x.id === activeId); if (!l) return;
-    document.getElementById("chatName").textContent = l.name; document.getElementById("chatSub").textContent = l.email;
-    document.getElementById("mailActions").innerHTML = `<button class="btn btn-g btn-sm" id="btnHideMail"><i class="fas fa-eye-slash"></i> Hide</button><button class="btn btn-d btn-sm" id="btnBlockMail"><i class="fas fa-ban"></i> Block</button>`;
-    document.getElementById("btnHideMail").onclick = () => window.nxHideContact("lead", l.id);
-    document.getElementById("btnBlockMail").onclick = () => window.nxBlockContact(companyId, "email", l.email, "lead", l.id);
-    const msgs = await NexoraDB.fetchMessages(l.id, null, "email");
-    document.getElementById("chatBody").innerHTML = msgs.map((m) => `<div class="bubble ${m.direction === "inbound" ? "in" : "out"}">${m.subject ? `<b>${NexusUI.esc(m.subject)}</b><br>` : ""}${NexusUI.esc(m.body)}<span class="bt">${NexusUI.fmtTime(m.created_at)}</span></div>`).join("") || '<div class="empty">No emails yet.</div>';
+    [leads, campaigns] = await Promise.all([NexoraDB.fetchLeads(companyId), NexoraDB.fetchCampaigns(companyId)]);
+    render();
   }
-  document.getElementById("btnSyncMail").onclick = async () => {
-    const r = await fetch("/api/sync-emails", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId }) });
-    const d = await r.json().catch(() => ({}));
-    NexusUI.toast(d.ok ? `Synced ${d.synced || 0} emails` : (d.error || "Sync failed"), d.ok ? "ok" : "err"); load();
-  };
-  document.getElementById("btnAiDraft").onclick = async () => {
-    const l = leads.find((x) => x.id === activeId); if (!l) return;
-    const r = await fetch("/api/ai-reply", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId, channel: "email", lead: l }) });
-    const d = await r.json().catch(() => ({}));
-    if (d.ok) document.getElementById("chatInput").value = d.reply; else NexusUI.toast(d.error || "AI error", "err");
-  };
-  document.getElementById("chatForm").onsubmit = async (e) => {
-    e.preventDefault(); const l = leads.find((x) => x.id === activeId); if (!l) return;
-    const subject = document.getElementById("chatSubject").value.trim(), body = document.getElementById("chatInput").value.trim();
-    const r = await fetch("/api/send-email", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId, to: l.email, subject, body }) });
-    const d = await r.json().catch(() => ({}));
-    await NexoraDB.logMessage(companyId, { lead_id: l.id, channel: "email", direction: "outbound", recipient: l.email, subject, body, status: d.ok ? "sent" : "failed" });
-    document.getElementById("chatInput").value = ""; NexusUI.toast(d.ok ? "Email sent!" : (d.error || "Logged"), d.ok ? "ok" : "err"); load();
-  };
+
+  function render() {
+    const tabs = [["inbox","Inbox & Threads"],["campaigns","Campaigns"],["contacts","Contacts"]];
+    const root = document.getElementById("mailRoot");
+    root.innerHTML = `
+      <div class="page-head">
+        <div><h1>Mail</h1><p>Gmail SMTP/IMAP sync, AI-assisted replies, campaigns & contact list.</p></div>
+        <button class="btn" id="btnSyncMail">${icon("refresh")} Sync Gmail Inbox</button>
+      </div>
+      <div class="tabs">${tabs.map(([k, l]) => `<div class="tab ${tab === k ? "active" : ""}" data-tab="${k}">${l}</div>`).join("")}</div>
+      <div id="tabBody"></div>`;
+
+    root.querySelectorAll("[data-tab]").forEach((t) => { t.onclick = () => { tab = t.dataset.tab; render(); }; });
+    document.getElementById("btnSyncMail").onclick = async () => {
+      const r = await fetch("/api/sync-emails", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId }) });
+      const d = await r.json().catch(() => ({}));
+      toast(d.ok ? `Synced ${d.synced || 0} emails` : (d.error || "Gmail sync unavailable"), d.ok ? "ok" : "err");
+      load();
+    };
+    const body = document.getElementById("tabBody");
+    if (tab === "campaigns") renderCampaigns(body);
+    else if (tab === "contacts") renderContacts(body);
+    else renderInbox(body);
+  }
+
+  async function renderInbox(body) {
+    const items = leads.filter((l) => l.email && !l.is_hidden);
+    if (!activeId || !items.some((x) => x.id === activeId)) activeId = items[0]?.id || null;
+    body.innerHTML = `<div class="chat">
+      <div class="chat-list"><div class="inb-scroll">
+        ${items.map((l) => `<div class="chat-item ${l.id === activeId ? "active" : ""}" data-lid="${l.id}">
+          <div class="avatar" style="width:32px;height:32px;font-size:11px">${esc(initials(l.name))}</div>
+          <div style="min-width:0"><div class="nm">${esc(l.name)}</div><div class="ms">${esc(l.email)}</div></div>
+        </div>`).join("") || '<div class="empty">No leads with email.</div>'}
+      </div></div>
+      <div class="chat-main">
+        <div class="chat-head"><div id="mHead"><h4>Select a contact</h4></div><div class="row" id="mAct"></div></div>
+        <div class="chat-body" id="mBody"><div class="empty">Select a thread to read & reply.</div></div>
+        <form class="chat-compose" id="mForm">
+          <div class="row" style="flex-wrap:nowrap"><input class="input" id="mSubj" placeholder="Subject…" required style="flex:1"><button type="button" class="btn sm" id="btnAi">${icon("zap")} AI Draft</button></div>
+          <div class="row" style="flex-wrap:nowrap"><input class="input" id="mInp" placeholder="Write email reply…" required style="flex:1"><button type="submit" class="btn primary">${icon("send")} Send</button></div>
+        </form>
+      </div>
+    </div>`;
+
+    body.querySelectorAll("[data-lid]").forEach((el) => { el.onclick = () => { activeId = el.dataset.lid; renderInbox(body); }; });
+    const l = items.find((x) => x.id === activeId);
+    if (!l) return;
+    document.getElementById("mHead").innerHTML = `<div style="font-weight:700">${esc(l.name)}</div><div style="font-size:11.5px;color:var(--text-muted)">${esc(l.email)}</div>`;
+    document.getElementById("mAct").innerHTML = `<button class="btn sm" id="btnHide">Hide</button><button class="btn sm danger-soft" id="btnBlk">Block</button>`;
+    document.getElementById("btnHide").onclick = async () => { await NexoraDB.setLeadHidden(l.id, true); activeId = null; toast("Hidden", "info"); load(); };
+    document.getElementById("btnBlk").onclick = async () => { if (!confirm(`Block ${l.email}?`)) return; await NexoraDB.blockContact(companyId, { channel: "email", contact_value: l.email }); await NexoraDB.setLeadHidden(l.id, true); activeId = null; toast("Blocked", "info"); load(); };
+
+    const msgs = await NexoraDB.fetchMessages(l.id, null, "email");
+    document.getElementById("mBody").innerHTML = msgs.map((m) => `<div class="bubble ${m.direction === "inbound" ? "them" : "me"}">${m.subject ? `<b>${esc(m.subject)}</b>\n` : ""}${esc(m.body)}<span class="ts">${fmtTime(m.created_at)}</span></div>`).join("") || '<div class="empty">No emails yet.</div>';
+
+    document.getElementById("btnAi").onclick = async () => {
+      const r = await fetch("/api/ai-reply", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId, channel: "email", lead: l }) });
+      const d = await r.json().catch(() => ({}));
+      if (d.ok) document.getElementById("mInp").value = d.reply; else toast(d.error || "AI not configured", "err");
+    };
+    document.getElementById("mForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const subject = document.getElementById("mSubj").value.trim(), text = document.getElementById("mInp").value.trim();
+      const r = await fetch("/api/send-email", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId, to: l.email, subject, body: text }) });
+      const d = await r.json().catch(() => ({}));
+      await NexoraDB.logMessage(companyId, { lead_id: l.id, channel: "email", direction: "outbound", recipient: l.email, subject, body: text, status: d.ok ? "sent" : "logged" });
+      toast(d.ok ? "Email sent!" : (d.error || "Logged locally"), d.ok ? "ok" : "info");
+      renderInbox(body);
+    };
+  }
+
+  function renderCampaigns(body) {
+    body.innerHTML = `<div class="card"><div class="card-head"><h3>Email Campaigns</h3><button class="btn sm primary" id="btnNewCp">${icon("plus")} New campaign</button></div>
+      <div class="card-body" style="padding:0"><div class="tbl-wrap"><table><thead><tr><th>Name</th><th>Subject</th><th>Status</th><th>Sent</th><th>Opened</th><th>Clicked</th><th>Open Rate</th></tr></thead>
+      <tbody>${campaigns.map((c) => `<tr><td><b>${esc(c.name)}</b></td><td style="color:var(--text-muted)">${esc(c.subject)}</td><td><span class="badge ${c.status === "SENT" ? "b-green" : "b-gray"}">${esc(c.status)}</span></td>
+        <td>${num(c.sent)}</td><td>${num(c.opened)}</td><td>${num(c.clicked)}</td><td>${c.sent ? Math.round((c.opened / c.sent) * 100) + "%" : "—"}</td></tr>`).join("") || '<tr><td colspan="7"><div class="empty">No campaigns yet.</div></td></tr>'}</tbody></table></div></div></div>`;
+    document.getElementById("btnNewCp").onclick = () => {
+      openModal({
+        title: "New email campaign",
+        body: `<label class="field"><span>Campaign name</span><input class="input" id="cp_n" placeholder="Monthly Newsletter"></label>
+          <label class="field"><span>Subject</span><input class="input" id="cp_s" placeholder="Your subject line"></label>
+          <label class="field"><span>Audience</span><select class="select" id="cp_a"><option>All contacts</option><option>VIP</option><option>Leads</option></select></label>`,
+        footer: `<button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" id="cp_save">Create</button>`,
+        onMount: () => {
+          document.getElementById("cp_save").onclick = async () => {
+            await NexoraDB.createCampaign(companyId, { name: document.getElementById("cp_n").value || "Untitled", subject: document.getElementById("cp_s").value || "(no subject)", audience: document.getElementById("cp_a").value, status: "DRAFT", sent: 0, opened: 0, clicked: 0, bounced: 0 });
+            closeModal(); toast("Campaign created"); load();
+          };
+        }
+      });
+    };
+  }
+
+  function renderContacts(body) {
+    body.innerHTML = `<div class="card"><div class="card-head"><h3>Contacts</h3><a class="btn sm primary" href="leads.html">${icon("leads")} Open Lead DB</a></div>
+      <div class="card-body" style="padding:0"><div class="tbl-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>Company</th><th>Country</th></tr></thead>
+      <tbody>${leads.filter((l) => !l.is_hidden).map((l) => `<tr><td><div class="row" style="gap:8px"><span class="avatar" style="width:24px;height:24px;font-size:9px">${esc(initials(l.name))}</span><b>${esc(l.name)}</b></div></td>
+        <td>${esc(l.email || "—")}</td><td>${esc(l.phone || "—")}</td><td>${esc(l.company || "—")}</td><td>${esc(l.country || "—")}</td></tr>`).join("") || '<tr><td colspan="5"><div class="empty">No contacts yet.</div></td></tr>'}</tbody></table></div></div></div>`;
+  }
+
   load();
 })();
-
-
-window.nxHideContact = async function(type, id) {
-  if (type === "lead") await NexoraDB.setLeadHidden(id, true);
-  else await NexoraDB.setInquiryHidden(id, true);
-  NexusUI.toast("Conversation hidden from inbox.");
-  location.reload();
-};
-window.nxBlockContact = async function(companyId, channel, value, type, id) {
-  if (!value || !confirm(`Block ${value}? Future ${channel} messages from them will be ignored.`)) return;
-  await NexoraDB.blockContact(companyId, { channel, contact_value: value });
-  if (id) {
-    if (type === "lead") await NexoraDB.setLeadHidden(id, true);
-    else await NexoraDB.setInquiryHidden(id, true);
-  }
-  NexusUI.toast(`${value} blocked permanently.`);
-  location.reload();
-};
-
 </script>
 </body>
 </html>

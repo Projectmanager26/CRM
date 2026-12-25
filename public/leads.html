@@ -4,70 +4,113 @@
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>NexusCRM · Lead DB</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,600;14..32,700;14..32,800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
 <link rel="stylesheet" href="css/styles.css">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
-<div class="shell">
+<div class="app">
   <aside id="appSidebar"></aside>
   <div class="main">
-    <div id="appTopbar"></div>
-    <div class="page">
-<div class="pg-head">
-  <div><h2>Lead Database</h2><p>Manage qualified leads, custom fields, and CSV exports.</p></div>
-  <div style="display:flex;gap:8px">
-    <button class="btn btn-g btn-sm" id="btnExportCsv"><i class="fas fa-download"></i> Export CSV</button>
-    <button class="btn btn-p btn-sm" id="btnAddLead"><i class="fas fa-plus"></i> Add Lead</button>
+    <header id="appTopbar"></header>
+    <main class="page">
+      <div class="page-head">
+        <div><h1>Lead Database</h1><p>Filter, export, and manage every contact & deal across your products.</p></div>
+        <div class="row">
+          <input class="input" id="qSearch" placeholder="Search name, email, phone..." style="width:220px">
+          <select class="select" id="fProd" style="width:170px"><option value="all">All products</option></select>
+          <button class="btn" id="btnExportCsv"></button>
+          <button class="btn primary" id="btnAddLead"></button>
+        </div>
+      </div>
+      <div class="card"><div class="card-body" style="padding:0"><div class="tbl-wrap">
+        <table>
+          <thead><tr><th>Name</th><th>Contact</th><th>Product / Stage</th><th>Owner</th><th>Source</th><th>Value</th><th style="text-align:right">Actions</th></tr></thead>
+          <tbody id="leadBody"></tbody>
+        </table>
+      </div></div></div>
+    </main>
   </div>
 </div>
-<div class="card" style="padding:0;overflow-x:auto">
-  <table class="tbl"><thead><tr><th>Name</th><th>Phone / Email</th><th>Source</th><th>Value</th><th>Actions</th></tr></thead><tbody id="leadBody"></tbody></table>
-</div>
-</div>
-  </div>
-</div>
-<script src="js/config.js"></script><script src="js/db.js"></script><script src="js/layout.js"></script>
+<script src="js/config.js"></script>
+<script src="js/db.js"></script>
+<script src="js/engines.js"></script>
+<script src="js/layout.js"></script>
 <script>
-
 (async () => {
-  const ctx = await NexusUI.bootPage("leads", "Lead DB"); const { companyId } = ctx;
-  if (!companyId) return;
-  let leads = [], pipelines = [], stages = [];
+  const ctx = await NexusUI.bootPage("leads", "Lead DB");
+  const { companyId } = ctx; if (!companyId) return;
+  const { esc, money, initials, icon, toast } = NexusUI;
+  document.getElementById("btnExportCsv").innerHTML = `${icon("download")} Export CSV`;
+  document.getElementById("btnAddLead").innerHTML = `${icon("plus")} Add Deal`;
+
+  let leads = [], products = [], stages = [], users = [];
+
   async function load() {
-    [leads, pipelines, stages] = await Promise.all([NexoraDB.fetchLeads(companyId), NexoraDB.fetchPipelines(companyId), NexoraDB.fetchStages(companyId)]);
-    document.getElementById("leadBody").innerHTML = leads.filter(l => !l.is_hidden).map((l) => `<tr>
-      <td><b>${NexusUI.esc(l.name)}</b></td>
-      <td>${NexusUI.esc(l.phone || "")}<div style="font-size:11px;color:var(--muted)">${NexusUI.esc(l.email || "")}</div></td>
-      <td>${NexusUI.esc(l.source || "Manual")}</td>
-      <td><b>${NexusUI.money(l.deal_value)}</b></td>
-      <td><div style="display:flex;gap:6px">
-        <a class="ic-btn" href="wa-inbox.html" title="WABA Inbox"><i class="fab fa-whatsapp"></i></a>
-        <a class="ic-btn" href="email-inbox.html" title="Email Inbox"><i class="fas fa-envelope"></i></a>
-        <button class="ic-btn" style="color:#ef4444" data-del="${l.id}" title="Delete"><i class="fas fa-trash"></i></button>
-      </div></td>
-    </tr>`).join("") || '<tr><td colspan="5" class="empty">No leads yet.</td></tr>';
-    document.querySelectorAll("[data-del]").forEach((b) => { b.onclick = async () => { if (!confirm("Delete this lead?")) return; await NexoraDB.deleteLead(b.dataset.del); NexusUI.toast("Lead deleted"); load(); }; });
+    [leads, products, stages, users] = await Promise.all([
+      NexoraDB.fetchLeads(companyId),
+      NexoraDB.fetchProducts(companyId),
+      NexoraDB.fetchStages(companyId),
+      NexoraDB.fetchUsers(companyId)
+    ]);
+    const f = document.getElementById("fProd");
+    const cur = f.value;
+    f.innerHTML = `<option value="all">All products</option>` + products.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join("");
+    if (cur) f.value = cur;
+    render();
   }
-  window.addEventListener("nexus-lead-created", () => load());
+
+  function render() {
+    const q = document.getElementById("qSearch").value.trim().toLowerCase();
+    const pid = document.getElementById("fProd").value;
+    const pMap = new Map(products.map((p) => [p.id, p]));
+    const sMap = new Map(stages.map((s) => [s.id, s]));
+    const uMap = new Map(users.map((u) => [u.id, u]));
+
+    const rows = leads.filter((l) => {
+      if (l.is_hidden) return false;
+      if (pid !== "all" && l.product_id !== pid) return false;
+      if (q && ![l.name, l.email, l.phone, l.company].join(" ").toLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    document.getElementById("leadBody").innerHTML = rows.map((l) => {
+      const p = pMap.get(l.product_id);
+      const st = sMap.get(l.stage_id);
+      const ow = uMap.get(l.owner_id)?.name || l.assigned_name || "Unassigned";
+      const stCls = (st?.stage_type === "won") ? "b-green" : (st?.stage_type === "lost") ? "b-red" : "b-blue";
+      return `<tr>
+        <td><b>${esc(l.name)}</b><div style="font-size:11.5px;color:var(--text-muted)">${esc(l.company || "")}</div></td>
+        <td>${esc(l.phone || "—")}<div style="font-size:11.5px;color:var(--text-muted)">${esc(l.email || "")}</div></td>
+        <td><span class="badge b-purple">${esc(p?.name || "—")}</span> <span class="badge ${stCls}">${esc(st?.name || "—")}</span></td>
+        <td><div class="row" style="gap:6px;flex-wrap:nowrap"><span class="avatar" style="width:22px;height:22px;font-size:9px">${esc(initials(ow))}</span>${esc(ow)}</div></td>
+        <td><span class="badge b-gray">${esc(l.source || "Manual")}</span></td>
+        <td><b>${money(l.deal_value)}</b></td>
+        <td style="text-align:right">
+          <a class="btn icon sm" href="wa-inbox.html" title="WABA">${icon("waba")}</a>
+          <a class="btn icon sm" href="email-inbox.html" title="Mail">${icon("mail")}</a>
+          <button class="btn icon sm danger" data-del="${l.id}" title="Delete">${icon("trash")}</button>
+        </td>
+      </tr>`;
+    }).join("") || `<tr><td colspan="7"><div class="empty">No matching leads found.</div></td></tr>`;
+
+    document.querySelectorAll("[data-del]").forEach((b) => {
+      b.onclick = async () => { if (!confirm("Delete this lead?")) return; await NexoraDB.deleteLead(b.dataset.del); toast("Lead deleted", "info"); load(); };
+    });
+  }
+
+  document.getElementById("qSearch").oninput = render;
+  document.getElementById("fProd").onchange = render;
   document.getElementById("btnAddLead").onclick = () => ctx.openGlobalAddLeadModal();
-  const _unusedOldAdd = () => {
-    NexusUI.openModal(`<h3>Add Lead</h3><form id="lf"><label>Name *</label><input id="ln" required><label>Phone (with country code)</label><input id="lp" placeholder="+919876543210"><label>Email</label><input id="le" type="email"><label>Deal Value</label><input id="lv" type="number" value="0"><div class="modal-ft"><button type="button" class="btn btn-g" onclick="closeModal()">Cancel</button><button type="submit" class="btn btn-p">Save</button></div></form>`);
-    document.getElementById("lf").onsubmit = async (e) => {
-      e.preventDefault();
-      const created = await NexoraDB.createLead(companyId, { name: document.getElementById("ln").value, phone: document.getElementById("lp").value, email: document.getElementById("le").value, deal_value: document.getElementById("lv").value, pipeline_id: pipelines[0]?.id || null, stage_id: stages[0]?.id || null });
-      fetch("/api/trigger-workflow", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId, triggerType: "new_lead", leadId: created.id, leadName: created.name }) }).catch(() => {});
-      NexusUI.closeModal(); NexusUI.toast("Lead created"); load();
-    };
-  };
   document.getElementById("btnExportCsv").onclick = () => {
+    const csv = "Name,Phone,Email,Company,Source,Value\n" + leads.map((l) => `"${l.name}","${l.phone || ""}","${l.email || ""}","${l.company || ""}","${l.source || ""}",${l.deal_value || 0}`).join("\n");
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob(["Name,Phone,Email,Value\n" + leads.map((l) => `"${l.name}","${l.phone}","${l.email}",${l.deal_value}`).join("\n")], { type: "text/csv" }));
+    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
     a.download = "nexus-leads.csv"; a.click();
+    toast("CSV exported");
   };
+  window.addEventListener("nexus-lead-created", load);
   load();
 })();
-
 </script>
 </body>
 </html>

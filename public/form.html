@@ -7,16 +7,20 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
-body{font-family:'Inter',sans-serif;background:#f6f8fc;color:#0f172a;min-height:100vh;display:grid;place-items:center;padding:18px}
-.card{width:100%;max-width:560px;background:#fff;border:1px solid #e5eaf2;border-radius:18px;padding:28px;box-shadow:0 14px 34px -12px rgba(15,23,42,.12)}
+body{font-family:'Inter',sans-serif;background:#f8fafc;color:#0f172a;min-height:100vh;display:grid;place-items:center;padding:18px}
+.card{width:100%;max-width:560px;background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:28px;box-shadow:0 14px 34px -12px rgba(15,23,42,.12)}
 h1{font-size:21px;font-weight:800;margin-bottom:6px}
-.desc{font-size:13px;color:#475569;margin-bottom:20px}
+.desc{font-size:13px;color:#64748b;margin-bottom:18px}
+.prog{height:6px;background:#e2e8f0;border-radius:6px;margin-bottom:18px;overflow:hidden}
+.prog>i{display:block;height:100%;background:linear-gradient(90deg,#6366f1,#8b5cf6);transition:width .25s}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.fg{grid-column:span 2}.fg.half{grid-column:span 1}
-label{display:block;font-size:12px;font-weight:700;margin-bottom:5px;color:#334155}
-input,select,textarea{width:100%;padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;font-family:inherit;font-size:13.5px;outline:none}
-input:focus,select:focus,textarea:focus{border-color:#6366f1;box-shadow:0 0 0 3px rgba(99,102,241,.14)}
-button{margin-top:18px;width:100%;padding:12px;border:none;border-radius:11px;background:linear-gradient(135deg,#6366f1,#7c3aed);color:#fff;font-size:14px;font-weight:700;cursor:pointer}
+.fg{grid-column:span 2}.fg.half{grid-column:span 1}.fg.hidden{display:none}
+label.lbl{display:block;font-size:12px;font-weight:700;margin-bottom:5px;color:#334155}
+input,select,textarea{width:100%;padding:10px 12px;border:1px solid #cbd5e1;border-radius:9px;font-family:inherit;font-size:13.5px;outline:none;background:#fff}
+input:focus,select:focus,textarea:focus{border-color:#6366f1;box-shadow:0 0 0 3px #eef2ff}
+.nav{display:flex;gap:10px;margin-top:20px}
+button{flex:1;padding:11px;border:none;border-radius:10px;background:linear-gradient(135deg,#6366f1,#7c3aed);color:#fff;font-size:14px;font-weight:700;cursor:pointer}
+button.sec{background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;flex:0 0 auto;padding:11px 18px}
 button:disabled{opacity:.6;cursor:wait}
 @media(max-width:520px){.fg.half{grid-column:span 2}}
 </style>
@@ -25,68 +29,139 @@ button:disabled{opacity:.6;cursor:wait}
 <div class="card" id="app"><p style="color:#64748b;font-size:13px">Loading form...</p></div>
 <script src="js/config.js"></script>
 <script src="js/db.js"></script>
+<script src="js/engines.js"></script>
 <script>
-(async function(){
+(async () => {
   NexoraDB.init();
-  const params = new URLSearchParams(location.search);
-  const fid = params.get("id");
+  const fid = new URLSearchParams(location.search).get("id");
   const app = document.getElementById("app");
   if (!fid) { app.innerHTML = "<h1>Form not found</h1><p class='desc'>Missing form ID in URL.</p>"; return; }
   const form = await NexoraDB.fetchFormById(fid);
   if (!form) { app.innerHTML = "<h1>Form not found</h1><p class='desc'>This form may have been removed.</p>"; return; }
 
-  const steps = (form.settings && Array.isArray(form.settings.steps) && form.settings.steps.length) ? form.settings.steps : [{ title: "Details", fields: form.fields || [] }];
-  const fields = steps.flatMap(s => s.fields || []);
-  const esc = s => String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  const esc = (s) => String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const steps = (form.settings?.steps && form.settings.steps.length) ? form.settings.steps : [{ id: "st_1", title: "Details", fields: form.fields || [] }];
+  const allFields = steps.flatMap((s) => s.fields || []);
+  let curStep = 0;
+  const values = {};
 
-  app.innerHTML = `
-    <h1>${esc(form.name)}</h1>
-    <p class="desc">${esc(form.description || "")}</p>
-    <form id="pubForm">
-      <div class="grid">
-        ${fields.map(f => `<div class="fg ${f.width === "half" ? "half" : ""}">
-          <label>${esc(f.label)} ${f.required ? "<span style='color:#ef4444'>*</span>" : ""}</label>
-          ${f.type === "textarea" ? `<textarea name="${f.id}" ${f.required?"required":""} placeholder="${esc(f.ph||"")}" rows="3"></textarea>` :
-            f.type === "select" ? `<select name="${f.id}" ${f.required?"required":""}>${(f.opts||[]).map(o=>`<option>${esc(o)}</option>`).join("")}</select>` :
-            `<input type="${f.type||"text"}" name="${f.id}" ${f.required?"required":""} placeholder="${esc(f.ph||"")}">`}
-        </div>`).join("")}
-      </div>
-      <button type="submit" id="subBtn">${esc(form.settings?.btnText || "Submit")}</button>
-    </form>`;
+  function evalCond(f) {
+    const c = f.condition;
+    if (!c || !c.enabled || !c.fieldId) return true;
+    const actual = String(values[c.fieldId] ?? "").trim().toLowerCase();
+    const expected = String(c.value ?? "").trim().toLowerCase();
+    if (c.operator === "equals") return actual === expected;
+    if (c.operator === "not_equals") return actual !== expected;
+    if (c.operator === "contains") return actual.includes(expected);
+    if (c.operator === "gt") return Number(values[c.fieldId] || 0) > Number(c.value || 0);
+    if (c.operator === "lt") return Number(values[c.fieldId] || 0) < Number(c.value || 0);
+    return true;
+  }
 
-  document.getElementById("pubForm").onsubmit = async (e) => {
-    e.preventDefault();
-    const btn = document.getElementById("subBtn");
-    btn.disabled = true; btn.textContent = "Submitting...";
-    const fd = new FormData(e.target);
-    const payload = {};
-    let name = "Form Lead", phone = "", email = "", amount = 0, notes = "";
-    fields.forEach(f => {
-      const v = String(fd.get(f.id) || "").trim();
-      payload[f.crm || f.label] = v;
-      if (f.crm === "name" && v) name = v;
-      if (f.crm === "phone") phone = v;
-      if (f.crm === "email") email = v;
-      if (f.crm === "amount") amount = Number(v || 0);
-      if (f.crm === "notes") notes = v;
+  function applyVisibility() {
+    allFields.forEach((f) => {
+      const wrap = app.querySelector(`[data-wrap="${f.id}"]`);
+      if (wrap) wrap.classList.toggle("hidden", !evalCond(f));
     });
-    try {
-      let stageId = form.stage_id;
-      if (!stageId && form.pipeline_id) {
-        const sts = await NexoraDB.fetchStages(form.company_id);
-        stageId = sts.filter(s => s.pipeline_id === form.pipeline_id).sort((a,b)=>(a.position||0)-(b.position||0))[0]?.id || null;
-      }
-      const lead = await NexoraDB.createLead(form.company_id, {
-        pipeline_id: form.pipeline_id || null, stage_id: stageId,
-        name, phone, email, deal_value: amount, source: "Form: " + form.name, notes
+  }
+
+  function renderStep() {
+    const st = steps[curStep];
+    const pct = Math.round(((curStep + 1) / steps.length) * 100);
+    app.innerHTML = `
+      <h1>${esc(form.name)}</h1>
+      <p class="desc">${esc(st.description || form.description || "")}</p>
+      ${steps.length > 1 && form.settings?.showProgress !== false ? `<div class="prog"><i style="width:${pct}%"></i></div>` : ""}
+      ${steps.length > 1 ? `<div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#6366f1;margin-bottom:10px">Step ${curStep + 1} of ${steps.length} · ${esc(st.title || "")}</div>` : ""}
+      <form id="pubForm">
+        <div class="grid">
+          ${(st.fields || []).map((f) => {
+            if (f.type === "divider") return `<hr class="fg" style="border:none;border-top:1px solid #e2e8f0">`;
+            if (f.type === "heading") return `<div class="fg"><h3 style="font-size:16px;font-weight:800">${esc(f.label)}</h3>${f.ph ? `<p style="font-size:12px;color:#64748b">${esc(f.ph)}</p>` : ""}</div>`;
+            const val = values[f.id] ?? "";
+            let ctrl = "";
+            if (f.type === "textarea") ctrl = `<textarea name="${f.id}" data-fid="${f.id}" rows="3" placeholder="${esc(f.ph || "")}" ${f.required ? "required" : ""}>${esc(val)}</textarea>`;
+            else if (f.type === "select") ctrl = `<select name="${f.id}" data-fid="${f.id}" ${f.required ? "required" : ""}><option value="">Select…</option>${(f.opts || []).map((o) => `<option ${val === o ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+            else if (f.type === "radio") ctrl = (f.opts || []).map((o) => `<label style="display:flex;align-items:center;gap:8px;font-size:13px;margin:4px 0"><input type="radio" name="${f.id}" data-fid="${f.id}" value="${esc(o)}" ${val === o ? "checked" : ""} style="width:auto"> ${esc(o)}</label>`).join("");
+            else if (f.type === "checkbox") ctrl = `<label style="display:flex;align-items:center;gap:8px;font-size:13px"><input type="checkbox" name="${f.id}" data-fid="${f.id}" ${val ? "checked" : ""} style="width:auto"> ${esc((f.opts && f.opts[0]) || f.label)}</label>`;
+            else if (f.type === "rating") ctrl = `<input type="number" min="1" max="5" name="${f.id}" data-fid="${f.id}" value="${esc(val)}" placeholder="1 - 5" ${f.required ? "required" : ""}>`;
+            else ctrl = `<input type="${f.type || "text"}" name="${f.id}" data-fid="${f.id}" value="${esc(val)}" placeholder="${esc(f.ph || "")}" ${f.required ? "required" : ""}>`;
+            return `<div class="fg ${f.width === "half" ? "half" : ""}" data-wrap="${f.id}"><label class="lbl">${esc(f.label)} ${f.required ? "<span style='color:#ef4444'>*</span>" : ""}</label>${ctrl}</div>`;
+          }).join("")}
+        </div>
+        <div class="nav">
+          ${curStep > 0 ? `<button type="button" class="sec" id="btnBack">← Back</button>` : ""}
+          <button type="submit" id="subBtn">${curStep < steps.length - 1 ? "Next →" : esc(form.settings?.btnText || "Submit")}</button>
+        </div>
+      </form>`;
+
+    app.querySelectorAll("[data-fid]").forEach((el) => {
+      const sync = () => {
+        if (el.type === "checkbox") values[el.dataset.fid] = el.checked;
+        else if (el.type === "radio") { if (el.checked) values[el.dataset.fid] = el.value; }
+        else values[el.dataset.fid] = el.value;
+        applyVisibility();
+      };
+      el.addEventListener("input", sync);
+      el.addEventListener("change", sync);
+    });
+    applyVisibility();
+
+    const back = document.getElementById("btnBack");
+    if (back) back.onclick = () => { curStep--; renderStep(); };
+
+    document.getElementById("pubForm").onsubmit = async (e) => {
+      e.preventDefault();
+      if (curStep < steps.length - 1) { curStep++; renderStep(); return; }
+      const btn = document.getElementById("subBtn");
+      btn.disabled = true; btn.textContent = "Submitting...";
+
+      const payload = { _meta: {} };
+      let name = "Form Lead", phone = "", email = "", company = "", country = "", amount = 0, notes = "";
+      allFields.forEach((f) => {
+        if (f.type === "heading" || f.type === "divider") return;
+        const v = values[f.id];
+        payload[f.id] = v ?? "";
+        const s = String(v ?? "").trim();
+        if (f.crm === "name" && s) name = s;
+        if (f.crm === "phone") phone = s;
+        if (f.crm === "email") email = s;
+        if (f.crm === "company") company = s;
+        if (f.crm === "country") country = s.toUpperCase();
+        if (f.crm === "amount") amount = Number(s || 0);
+        if (f.crm === "notes") notes = s;
       });
-      await NexoraDB.saveFormSubmission(form.company_id, { form_id: form.id, lead_id: lead?.id || null, payload });
-      app.innerHTML = `<div style="text-align:center;padding:24px 0"><div style="font-size:42px;color:#10b981;margin-bottom:10px">✓</div><h1>Submitted!</h1><p class="desc">${esc(form.settings?.successMsg || "Thank you! Our team will contact you shortly.")}</p></div>`;
-    } catch (err) {
-      alert("Submission error: " + err.message);
-      btn.disabled = false; btn.textContent = form.settings?.btnText || "Submit";
-    }
-  };
+      payload._meta = { name, phone, email, company, country, amount, notes };
+
+      try {
+        let stageId = form.stage_id;
+        if (!stageId && form.pipeline_id) {
+          const sts = await NexoraDB.fetchStages(form.company_id);
+          const pSts = sts.filter((s) => s.pipeline_id === form.pipeline_id).sort((a, b) => (a.position || 0) - (b.position || 0));
+          stageId = (pSts.find((s) => (s.stage_type || "open") === "open") || pSts[0])?.id || null;
+        }
+        const lead = await NexoraDB.createLead(form.company_id, {
+          product_id: form.product_id || null, pipeline_id: form.pipeline_id || null,
+          stage_id: stageId, form_id: form.id, name, phone, email, company, country,
+          deal_value: amount, source: "Form", notes
+        });
+        await NexoraDB.saveFormSubmission(form.company_id, { form_id: form.id, lead_id: lead?.id || null, payload });
+        if (lead?.id && form.pipeline_id && window.NexusAssignment) {
+          await NexusAssignment.assignAndLog(form.company_id, lead, { formId: form.id, source: "Form", value: amount, country });
+        }
+        await NexoraDB.addActivity(form.company_id, lead?.id || null, "form", `New submission on form <b>${esc(form.name)}</b>`);
+        fetch("/api/trigger-workflow", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ companyId: form.company_id, triggerType: "form_submitted", productId: form.product_id, formId: form.id, formData: { [form.id]: payload }, leadId: lead?.id || null, leadName: name })
+        }).catch(() => {});
+        app.innerHTML = `<div style="text-align:center;padding:24px 0"><div style="font-size:44px;color:#10b981;margin-bottom:10px">✓</div><h1>Submitted!</h1><p class="desc">${esc(form.settings?.successMsg || "Thank you! Our team will contact you shortly.")}</p></div>`;
+      } catch (err) {
+        alert("Submission error: " + err.message);
+        btn.disabled = false; btn.textContent = form.settings?.btnText || "Submit";
+      }
+    };
+  }
+  renderStep();
 })();
 </script>
 </body>

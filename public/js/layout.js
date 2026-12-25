@@ -1,17 +1,34 @@
+/* NexusCRM V8.0 — Shared Layout Shell, Theme, Accent, Modals, Toasts & Global Add Lead */
 window.NexusUI = (function () {
-  const THEME_KEY = "nexus_v7_theme";
+  const THEME_KEY = "nexus_v8_theme";
+  const ACCENT_KEY = "nexus_v8_accent";
   const COMP_KEY = "nexus_v7_company_id";
-  const SIDE_KEY = "nexus_v7_side_hidden";
+  const SIDE_KEY = "nexus_v8_side_hidden";
 
-  const esc = (s) => String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   const money = (n) => ((window.NEXORA_CONFIG && window.NEXORA_CONFIG.CURRENCY_SYMBOL) || "₹") + Number(n || 0).toLocaleString("en-IN");
+  const num = (n) => Number(n || 0).toLocaleString("en-IN");
+  const initials = (n) => String(n || "?").trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
   const fmtTime = (iso) => { try { return new Date(iso).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }); } catch { return "-"; } };
+  const timeAgo = (iso) => {
+    const s = Math.floor((Date.now() - new Date(iso).getTime()) / 1000);
+    if (Number.isNaN(s) || s < 0) return "just now";
+    if (s < 60) return "just now";
+    if (s < 3600) return Math.floor(s / 60) + "m ago";
+    if (s < 86400) return Math.floor(s / 3600) + "h ago";
+    if (s < 2592000) return Math.floor(s / 86400) + "d ago";
+    return fmtTime(iso);
+  };
+  const icon = (name, cls = "") => (window.NexusIcons ? window.NexusIcons(name, cls) : "");
 
   function toast(msg, type = "ok") {
     let box = document.getElementById("toasts");
     if (!box) { box = document.createElement("div"); box.id = "toasts"; box.className = "toasts"; document.body.appendChild(box); }
-    const el = document.createElement("div"); el.className = "toast " + type; el.textContent = msg;
-    box.appendChild(el); setTimeout(() => el.remove(), 3800);
+    const el = document.createElement("div");
+    el.className = "toast " + (type === "err" ? "err" : type === "info" ? "info" : "ok");
+    el.innerHTML = `<span>${type === "err" ? "⚠️" : type === "info" ? "ℹ️" : "✅"}</span><span>${esc(msg)}</span>`;
+    box.appendChild(el);
+    setTimeout(() => { el.style.opacity = "0"; el.style.transform = "translateX(24px)"; el.style.transition = ".22s"; setTimeout(() => el.remove(), 240); }, 3200);
   }
 
   function setBtnLoading(btn, loading, label) {
@@ -32,141 +49,236 @@ window.NexusUI = (function () {
     ).join("");
   }
 
-  function openModal(html) {
+  function openModal(arg, opts) {
     let ov = document.getElementById("overlay");
-    if (!ov) { ov = document.createElement("div"); ov.id = "overlay"; ov.className = "overlay"; ov.innerHTML = '<div class="modal" id="modal"></div>'; document.body.appendChild(ov); ov.onclick = (e) => { if (e.target.id === "overlay") closeModal(); }; }
-    document.getElementById("modal").innerHTML = html; ov.classList.add("on");
+    if (!ov) {
+      ov = document.createElement("div");
+      ov.id = "overlay";
+      ov.className = "modal-overlay";
+      ov.innerHTML = '<div class="modal" id="modal"></div>';
+      document.body.appendChild(ov);
+      ov.addEventListener("click", (e) => { if (e.target.id === "overlay") closeModal(); });
+    }
+    const modal = document.getElementById("modal");
+    if (typeof arg === "object" && arg !== null) {
+      modal.style.maxWidth = (arg.width || 560) + "px";
+      modal.classList.remove("pad");
+      modal.innerHTML = `
+        <div class="modal-head"><h3>${esc(arg.title || "")}</h3><button class="btn icon ghost" onclick="closeModal()">${icon("x")}</button></div>
+        <div class="modal-body">${arg.body || ""}</div>
+        ${arg.footer ? `<div class="modal-foot">${arg.footer}</div>` : ""}`;
+      ov.classList.add("open", "on");
+      if (typeof arg.onMount === "function") arg.onMount(modal);
+    } else {
+      modal.style.maxWidth = (opts?.width || 540) + "px";
+      modal.classList.add("pad");
+      modal.innerHTML = arg;
+      ov.classList.add("open", "on");
+    }
   }
-  function closeModal() { const ov = document.getElementById("overlay"); if (ov) ov.classList.remove("on"); }
+  function closeModal() {
+    const ov = document.getElementById("overlay");
+    if (ov) ov.classList.remove("open", "on");
+  }
   window.closeModal = closeModal;
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
 
   function applyTheme(t) {
     document.documentElement.setAttribute("data-theme", t);
     document.body.classList.toggle("dark", t === "dark");
     localStorage.setItem(THEME_KEY, t);
     const b = document.getElementById("btnTheme");
-    if (b) b.innerHTML = t === "light" ? '<i class="fas fa-moon"></i> Dark' : '<i class="fas fa-sun"></i> Light';
+    if (b) b.innerHTML = t === "light" ? icon("moon") : icon("sun");
     window.dispatchEvent(new CustomEvent("nexus-theme-change", { detail: { theme: t } }));
   }
 
+  function applyAccent(hex) {
+    if (!hex) return;
+    document.documentElement.style.setProperty("--primary", hex);
+    localStorage.setItem(ACCENT_KEY, hex);
+  }
+
+  function lockedState({ title, message, ctaLabel, ctaHref, iconName = "product" }) {
+    return `<div class="locked">
+      <div style="display:inline-grid;place-items:center;width:52px;height:52px;border-radius:14px;background:var(--surface);border:1px solid var(--border);color:var(--primary)">${icon(iconName)}</div>
+      <h3>${esc(title)}</h3>
+      <p>${esc(message)}</p>
+      ${ctaHref ? `<a class="btn primary" href="${ctaHref}">${icon("plus")} ${esc(ctaLabel || "Get Started")}</a>` : ""}
+    </div>`;
+  }
+
+  function emptyState(title, message, iconName = "forms", actionHtml = "") {
+    return `<div class="empty">
+      <div style="display:inline-flex;color:var(--text-dim);margin-bottom:10px">${icon(iconName)}</div>
+      <h3>${esc(title)}</h3>
+      <p style="font-size:13px;margin-bottom:16px">${esc(message)}</p>
+      ${actionHtml}
+    </div>`;
+  }
+
   async function openGlobalAddLeadModal(companyId) {
-    const [pipes, stages, products] = await Promise.all([
+    const [products, pipes, stages, users] = await Promise.all([
+      window.NexoraDB.fetchProducts(companyId),
       window.NexoraDB.fetchPipelines(companyId),
       window.NexoraDB.fetchStages(companyId),
-      window.NexoraDB.fetchProducts(companyId)
+      window.NexoraDB.fetchUsers(companyId)
     ]);
-    const pipeOpts = pipes.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join("");
-    const prodOpts = `<option value="">— None —</option>` + products.map((p) => `<option value="${p.id}" data-price="${p.price || 0}" data-name="${esc(p.name)}">${esc(p.name)} (${money(p.price)})</option>`).join("");
+    if (!products.length) {
+      toast("Add a product first before creating leads.", "err");
+      location.href = "products.html";
+      return;
+    }
+    if (!pipes.length) {
+      toast("Create a pipeline first before creating leads.", "err");
+      location.href = "pipelines.html";
+      return;
+    }
+    const prodOpts = products.map((p) => `<option value="${p.id}" data-price="${p.price || 0}" data-name="${esc(p.name)}">${esc(p.name)} (${money(p.price)})</option>`).join("");
+    const userOpts = `<option value="">Auto-assign (use rules)</option>` + users.map((u) => `<option value="${u.id}">${esc(u.name)}</option>`).join("");
 
-    openModal(`
-      <div class="modal-h"><h3><i class="fas fa-user-plus" style="color:#6366f1"></i> Add New Lead</h3><button class="btn btn-g btn-sm" onclick="closeModal()"><i class="fas fa-times"></i></button></div>
-      <form id="globalAddLeadForm" style="display:grid;gap:10px;margin-top:10px">
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-          <div><label class="lbl">Pipeline *</label><select class="inp" id="glPipe" required>${pipeOpts || '<option value="">No pipeline</option>'}</select></div>
-          <div><label class="lbl">Stage *</label><select class="inp" id="glStage" required></select></div>
+    openModal({
+      title: "Add New Deal / Lead",
+      width: 580,
+      body: `<form id="globalAddLeadForm">
+        <div class="grid g2">
+          <label class="field"><span>Product <span class="req">*</span></span><select class="select" id="glProd">${prodOpts}</select></label>
+          <label class="field"><span>Pipeline <span class="req">*</span></span><select class="select" id="glPipe"></select></label>
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-          <div><label class="lbl">Lead Name *</label><input class="inp" id="glName" required placeholder="e.g. Rahul Sharma"></div>
-          <div><label class="lbl">Phone / WhatsApp</label><input class="inp" id="glPhone" placeholder="+91 9876543210"></div>
+        <div class="grid g2">
+          <label class="field"><span>Stage <span class="req">*</span></span><select class="select" id="glStage"></select></label>
+          <label class="field"><span>Owner</span><select class="select" id="glOwner">${userOpts}</select></label>
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-          <div><label class="lbl">Email</label><input class="inp" type="email" id="glEmail" placeholder="name@company.com"></div>
-          <div><label class="lbl">Product</label><select class="inp" id="glProd">${prodOpts}</select></div>
+        <div class="grid g2">
+          <label class="field"><span>Name / Deal Title <span class="req">*</span></span><input class="input" id="glName" required placeholder="e.g. Rahul Sharma — Starter"></label>
+          <label class="field"><span>Phone / WhatsApp</span><input class="input" id="glPhone" placeholder="+91 9876543210"></label>
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-          <div><label class="lbl">Deal Value (₹)</label><input class="inp" type="number" id="glVal" value="0"></div>
-          <div><label class="lbl">Source</label><input class="inp" id="glSource" value="Manual"></div>
+        <div class="grid g2">
+          <label class="field"><span>Email</span><input class="input" type="email" id="glEmail" placeholder="name@company.com"></label>
+          <label class="field"><span>Company</span><input class="input" id="glCompany" placeholder="Company name"></label>
         </div>
-        <div><label class="lbl">Notes</label><textarea class="inp" id="glNotes" rows="2" placeholder="Optional notes..."></textarea></div>
-        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px">
-          <button type="button" class="btn btn-g" onclick="closeModal()">Cancel</button>
-          <button type="submit" class="btn btn-p" id="glSubmitBtn"><i class="fas fa-plus"></i> Create Lead</button>
+        <div class="grid g3">
+          <label class="field"><span>Deal Value</span><input class="input" type="number" id="glVal" value="0" min="0"></label>
+          <label class="field"><span>Source</span><select class="select" id="glSource"><option>Manual</option><option>Website</option><option>WhatsApp</option><option>Email</option><option>Referral</option><option>Ads</option><option>Event</option></select></label>
+          <label class="field"><span>Country</span><input class="input" id="glCountry" placeholder="IN / US / GB"></label>
         </div>
-      </form>
-    `);
+        <label class="field"><span>Notes</span><textarea class="textarea" id="glNotes" style="min-height:60px"></textarea></label>
+      </form>`,
+      footer: `<button type="button" class="btn" onclick="closeModal()">Cancel</button>
+               <button type="button" class="btn primary" id="glSubmitBtn">${icon("plus")} Create Deal</button>`,
+      onMount: () => {
+        const prodSel = document.getElementById("glProd");
+        const pipeSel = document.getElementById("glPipe");
+        const stageSel = document.getElementById("glStage");
+        const valInp = document.getElementById("glVal");
 
-    const pipeSel = document.getElementById("glPipe");
-    const stageSel = document.getElementById("glStage");
-    const prodSel = document.getElementById("glProd");
-    const valInp = document.getElementById("glVal");
+        const syncStages = () => {
+          const filtered = stages.filter((s) => s.pipeline_id === pipeSel.value).sort((a, b) => (a.position || 0) - (b.position || 0));
+          stageSel.innerHTML = filtered.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join("") || `<option value="">—</option>`;
+        };
+        const syncPipes = () => {
+          const filtered = pipes.filter((p) => p.product_id === prodSel.value || !p.product_id);
+          pipeSel.innerHTML = filtered.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join("") || `<option value="">No pipeline</option>`;
+          const opt = prodSel.selectedOptions[0];
+          if (opt && Number(opt.dataset.price) > 0 && !Number(valInp.value)) valInp.value = opt.dataset.price;
+          syncStages();
+        };
+        prodSel.onchange = syncPipes;
+        pipeSel.onchange = syncStages;
+        syncPipes();
 
-    const syncStages = () => {
-      const pid = pipeSel.value;
-      const filtered = stages.filter((s) => s.pipeline_id === pid).sort((a, b) => (a.position || 0) - (b.position || 0));
-      stageSel.innerHTML = filtered.length
-        ? filtered.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join("")
-        : `<option value="">Default Stage</option>`;
-    };
-    pipeSel.onchange = syncStages;
-    syncStages();
+        document.getElementById("glSubmitBtn").onclick = async () => {
+          const btn = document.getElementById("glSubmitBtn");
+          const opt = prodSel.selectedOptions[0];
+          const draft = {
+            product_id: prodSel.value || null,
+            product_name: opt?.dataset?.name || "",
+            pipeline_id: pipeSel.value || null,
+            stage_id: stageSel.value || null,
+            owner_id: document.getElementById("glOwner").value || null,
+            name: document.getElementById("glName").value.trim(),
+            phone: document.getElementById("glPhone").value.trim(),
+            email: document.getElementById("glEmail").value.trim(),
+            company: document.getElementById("glCompany").value.trim(),
+            country: document.getElementById("glCountry").value.trim().toUpperCase(),
+            deal_value: Number(valInp.value || 0),
+            source: document.getElementById("glSource").value,
+            notes: document.getElementById("glNotes").value.trim()
+          };
+          const err = window.NexusValidators?.deal(draft, pipes, stages);
+          if (err) { toast(err, "err"); return; }
 
-    prodSel.onchange = () => {
-      const opt = prodSel.selectedOptions[0];
-      if (opt && opt.dataset.price && Number(opt.dataset.price) > 0) valInp.value = opt.dataset.price;
-    };
-
-    document.getElementById("globalAddLeadForm").onsubmit = async (e) => {
-      e.preventDefault();
-      const btn = document.getElementById("glSubmitBtn");
-      setBtnLoading(btn, true, "Saving...");
-      try {
-        const opt = prodSel.selectedOptions[0];
-        const created = await window.NexoraDB.createLead(companyId, {
-          pipeline_id: pipeSel.value || null,
-          stage_id: stageSel.value || null,
-          name: document.getElementById("glName").value.trim(),
-          phone: document.getElementById("glPhone").value.trim(),
-          email: document.getElementById("glEmail").value.trim(),
-          product_id: prodSel.value || null,
-          product_name: opt?.dataset?.name || "",
-          deal_value: Number(valInp.value || 0),
-          source: document.getElementById("glSource").value.trim() || "Manual",
-          notes: document.getElementById("glNotes").value.trim()
-        });
-        toast("Lead added to pipeline!");
-        closeModal();
-        window.dispatchEvent(new CustomEvent("nexus-lead-created", { detail: created }));
-      } catch (err) {
-        toast("Error: " + err.message, "err");
-        setBtnLoading(btn, false);
+          setBtnLoading(btn, true, "Saving...");
+          try {
+            const created = await window.NexoraDB.createLead(companyId, draft);
+            if (!draft.owner_id && window.NexusAssignment) {
+              const res = await window.NexusAssignment.assignAndLog(companyId, created, {
+                source: draft.source, value: draft.deal_value, country: draft.country
+              });
+              if (res?.user) toast(`Assigned to ${res.user.name} via ${res.rule.name}`, "info");
+            }
+            await window.NexoraDB.addActivity(companyId, created.id, "deal", `New deal <b>${esc(created.name)}</b> created (${money(created.deal_value)})`);
+            fetch("/api/trigger-workflow", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ companyId, triggerType: "new_lead", productId: created.product_id, leadId: created.id, leadName: created.name })
+            }).catch(() => {});
+            toast("Deal created!");
+            closeModal();
+            window.dispatchEvent(new CustomEvent("nexus-lead-created", { detail: created }));
+          } catch (e) {
+            toast("Error: " + e.message, "err");
+            setBtnLoading(btn, false);
+          }
+        };
       }
-    };
+    });
   }
+
+  const NAV = [
+    { group: "Workspace" },
+    { id: "dashboard", label: "Dashboard", href: "index.html", icon: "dashboard" },
+    { id: "products", label: "Products", href: "products.html", icon: "product" },
+    { id: "pipelines", label: "Pipeline", href: "pipelines.html", icon: "pipeline" },
+    { id: "form-builder", label: "Form Builder", href: "form-builder.html", icon: "forms" },
+    { id: "leads", label: "Lead DB", href: "leads.html", icon: "leads" },
+    { group: "Messaging" },
+    { id: "wa-inbox", label: "WABA", href: "wa-inbox.html", icon: "waba" },
+    { id: "email-inbox", label: "Mail", href: "email-inbox.html", icon: "mail" },
+    { id: "templates", label: "Templates", href: "templates.html", icon: "template" },
+    { group: "Automation" },
+    { id: "assignment", label: "Lead Assignment", href: "assignment.html", icon: "assign" },
+    { id: "workflows", label: "Workflows", href: "workflows.html", icon: "workflow" },
+    { id: "support", label: "Support", href: "support.html", icon: "support" },
+    { id: "settings", label: "Config", href: "settings.html", icon: "config" }
+  ];
 
   async function bootPage(activePage, pageTitle) {
     const mode = window.NexoraDB.init();
     applyTheme(localStorage.getItem(THEME_KEY) || "light");
+    const savedAccent = localStorage.getItem(ACCENT_KEY);
+    if (savedAccent) applyAccent(savedAccent);
 
     const sideEl = document.getElementById("appSidebar");
     if (sideEl) {
-      sideEl.className = "side";
+      sideEl.className = "sidebar side";
       sideEl.innerHTML = `
-        <a class="brand" href="index.html"><div class="brand-mark">N</div><div class="brand-name">Nexus<span>CRM</span></div></a>
-        <button class="side-add-btn" id="btnGlobalAddLead"><i class="fas fa-plus"></i> Add Lead</button>
-        <div class="nav-grp">Operate</div>
+        <a class="brand" href="index.html"><div class="logo">N</div><span>NexusCRM</span></a>
+        <button class="side-add-btn" id="btnGlobalAddLead">${icon("plus")} Add Deal</button>
         <nav class="nav">
-          <a class="nav-item ${activePage === "dashboard" ? "on" : ""}" href="index.html"><i class="fas fa-th-large"></i> Dashboard</a>
-          <a class="nav-item ${activePage === "pipelines" ? "on" : ""}" href="pipelines.html"><i class="fas fa-columns"></i> Pipelines</a>
-          <a class="nav-item ${activePage === "form-builder" ? "on" : ""}" href="form-builder.html"><i class="fas fa-wpforms"></i> Form Builder</a>
-          <a class="nav-item ${activePage === "leads" ? "on" : ""}" href="leads.html"><i class="fas fa-database"></i> Lead DB</a>
+          ${NAV.map((n) => n.group
+            ? `<div class="nav-group">${n.group}</div>`
+            : `<a class="nav-item ${activePage === n.id ? "active on" : ""}" href="${n.href}">${icon(n.icon)}<span>${n.label}</span></a>`).join("")}
         </nav>
-        <div class="nav-grp">Communicate</div>
-        <nav class="nav">
-          <a class="nav-item ${activePage === "wa-inbox" ? "on" : ""}" href="wa-inbox.html"><i class="fab fa-whatsapp"></i> WABA Inbox</a>
-          <a class="nav-item ${activePage === "email-inbox" ? "on" : ""}" href="email-inbox.html"><i class="fas fa-envelope"></i> Email Inbox</a>
-        </nav>
-        <div class="nav-grp">Automation</div>
-        <nav class="nav">
-          <a class="nav-item ${activePage === "templates" ? "on" : ""}" href="templates.html"><i class="fas fa-file-alt"></i> Templates</a>
-          <a class="nav-item ${activePage === "workflows" ? "on" : ""}" href="workflows.html"><i class="fas fa-project-diagram"></i> Workflows</a>
-          <a class="nav-item ${activePage === "support" ? "on" : ""}" href="support.html"><i class="fas fa-headset"></i> Support</a>
-        </nav>
-        <div class="side-foot">
-          <a class="nav-item ${activePage === "settings" ? "on" : ""}" href="settings.html"><i class="fas fa-cog"></i> Settings</a>
+        <div class="sidebar-foot">
+          <div class="avatar">YO</div>
+          <div style="flex:1;min-width:0">
+            <div style="font-weight:700;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" id="sideUserName">Workspace Admin</div>
+            <div style="font-size:11px;color:var(--text-dim)">${mode === "supabase" ? "Live Supabase" : "Demo Mode"}</div>
+          </div>
+          <button class="btn icon ghost" id="btnSideTheme" title="Toggle theme">${icon(localStorage.getItem(THEME_KEY) === "dark" ? "sun" : "moon")}</button>
         </div>`;
     }
 
-    const shell = document.querySelector(".shell");
+    const shell = document.querySelector(".shell, .app");
     const applySideState = (hidden) => {
       if (shell) shell.classList.toggle("side-hidden", hidden);
       localStorage.setItem(SIDE_KEY, hidden ? "1" : "0");
@@ -177,17 +289,23 @@ window.NexusUI = (function () {
     if (topEl) {
       topEl.className = "topbar";
       topEl.innerHTML = `
-        <button class="btn btn-g btn-sm" id="btnToggleSide" title="Hide / Show Menu"><i class="fas fa-bars"></i></button>
-        <h1>${esc(pageTitle)}</h1>
+        <button class="btn icon ghost" id="btnToggleSide" title="Toggle sidebar">${icon("menu")}</button>
+        <div class="crumb">${esc(pageTitle)}</div>
+        <div class="spacer"></div>
         <span class="mode-pill" id="compBadge">Workspace</span>
         <span class="mode-pill ${mode === "supabase" ? "live" : "demo"}">${mode === "supabase" ? "Live Supabase" : "Demo Mode"}</span>
-        <div class="top-actions">
-          <button class="btn btn-g btn-sm" id="btnTheme"></button>
-        </div>`;
-      applyTheme(localStorage.getItem(THEME_KEY) || "light");
-      document.getElementById("btnTheme").onclick = () => applyTheme(document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light");
+        <button class="btn icon ghost" id="btnNotif" title="Notifications">${icon("bell")}</button>
+        <button class="btn icon ghost" id="btnTheme" title="Toggle theme">${icon(localStorage.getItem(THEME_KEY) === "dark" ? "sun" : "moon")}</button>`;
+      document.getElementById("btnTheme").onclick = () => {
+        const next = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
+        applyTheme(next);
+        const sb = document.getElementById("btnSideTheme");
+        if (sb) sb.innerHTML = icon(next === "dark" ? "sun" : "moon");
+      };
       document.getElementById("btnToggleSide").onclick = () => applySideState(!(localStorage.getItem(SIDE_KEY) === "1"));
     }
+    const sideTheme = document.getElementById("btnSideTheme");
+    if (sideTheme) sideTheme.onclick = () => document.getElementById("btnTheme")?.click();
 
     let companies = [];
     try {
@@ -207,11 +325,31 @@ window.NexusUI = (function () {
     const badge = document.getElementById("compBadge");
     if (badge && comp) badge.textContent = comp.name;
 
+    const notifBtn = document.getElementById("btnNotif");
+    if (notifBtn && companyId) {
+      notifBtn.onclick = async () => {
+        const acts = await window.NexoraDB.fetchActivities(companyId);
+        openModal({
+          title: "Notifications & Activity",
+          width: 460,
+          body: `<div class="feed">${acts.slice(0, 12).map((a) => `<div class="feed-item"><div class="feed-dot"></div><div><div>${a.content}</div><div class="t">${timeAgo(a.created_at)}</div></div></div>`).join("") || '<div class="empty">No recent activity.</div>'}</div>`
+        });
+      };
+    }
+
     const addBtn = document.getElementById("btnGlobalAddLead");
     if (addBtn && companyId) addBtn.onclick = () => openGlobalAddLeadModal(companyId);
 
-    return { companyId, companies, mode, openGlobalAddLeadModal: () => openGlobalAddLeadModal(companyId), setCompanyId: (id) => { localStorage.setItem(COMP_KEY, id); location.reload(); } };
+    return {
+      companyId, companies, mode,
+      openGlobalAddLeadModal: () => openGlobalAddLeadModal(companyId),
+      setCompanyId: (id) => { localStorage.setItem(COMP_KEY, id); location.reload(); }
+    };
   }
 
-  return { esc, money, fmtTime, toast, setBtnLoading, skeletonRows, openModal, closeModal, bootPage, applyTheme };
+  return {
+    esc, money, num, initials, fmtTime, timeAgo, icon,
+    toast, setBtnLoading, skeletonRows, openModal, closeModal,
+    applyTheme, applyAccent, lockedState, emptyState, bootPage
+  };
 })();

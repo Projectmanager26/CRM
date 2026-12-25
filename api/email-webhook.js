@@ -1,4 +1,4 @@
-const { sbGet, sbPost, createNotification } = require("./_db");
+const { sbGet, sbPost, createNotification, isBlockedContact } = require("./_db");
 const { executeDueWorkflows } = require("./run-workflows");
 
 module.exports = async function handler(req, res) {
@@ -10,6 +10,7 @@ module.exports = async function handler(req, res) {
     const subject = String(req.body?.subject || "(No Subject)").trim();
     const textBody = String(req.body?.body || req.body?.text || "").trim();
     if (!cid || !fromEmail || !textBody) return res.status(400).json({ ok: false, error: "company_id, from, and body required." });
+    if (await isBlockedContact(cid, "email", fromEmail)) return res.status(200).json({ ok: true, blocked: true });
 
     let lead = (await sbGet(`nexora_leads?company_id=eq.${cid}&email=ilike.${encodeURIComponent(fromEmail)}&limit=1`))[0] || null;
     if (!lead) {

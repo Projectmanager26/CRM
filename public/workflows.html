@@ -2,316 +2,523 @@
 <html lang="en" data-theme="light">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>NexusCRM · FlowForge Workflows</title>
+<title>NexusCRM · Workflows</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,600;14..32,700;14..32,800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 <link rel="stylesheet" href="css/styles.css">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<style>
-.wf-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 16px;background:var(--surface);border-bottom:1px solid var(--border)}
-.wf-grid{display:grid;grid-template-columns:240px 1fr 310px;height:calc(100vh - 122px);min-height:520px;overflow:hidden}
-.wf-panel{background:var(--surface);overflow-y:auto;padding:12px}
-.wf-panel.left{border-right:1px solid var(--border)}
-.wf-panel.right{border-left:1px solid var(--border)}
-.wf-canvas{background:radial-gradient(circle, var(--border) 1px, transparent 1px), var(--bg);background-size:22px 22px;overflow-y:auto;padding:24px;display:flex;flex-direction:column;align-items:center;gap:12px}
-.wf-node{width:100%;max-width:440px;background:var(--surface);border:1.5px solid var(--border);border-radius:14px;padding:14px 16px;cursor:pointer;position:relative;transition:.15s}
-.wf-node:hover{border-color:#818cf8}
-.wf-node.sel{border-color:#6366f1;box-shadow:0 0 0 3px rgba(99,102,241,.16)}
-.wf-conn{width:2px;height:18px;background:var(--border-strong,#cbd5e1);margin:-4px auto}
-.pal-node{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:10px;border:1px solid var(--border);background:var(--surface-2);cursor:pointer;margin-bottom:6px;font-size:12.5px;font-weight:600;transition:.15s}
-.pal-node:hover{border-color:#6366f1;transform:translateX(2px)}
-.saved-badge{font-size:11px;font-weight:700;color:#10b981;display:none;align-items:center;gap:5px}
-.saved-badge.on{display:inline-flex}
-@media(max-width:1050px){.wf-grid{grid-template-columns:1fr;height:auto}}
-</style>
 </head>
 <body>
-<div class="shell">
+<div class="app">
   <aside id="appSidebar"></aside>
   <div class="main">
     <header id="appTopbar"></header>
-    <div class="wf-bar">
-      <select class="inp" id="wfSelect" style="width:210px"></select>
-      <input class="inp" id="wfName" style="width:200px" placeholder="Workflow name...">
-      <select class="inp" id="wfPipeline" style="width:200px" title="Select Pipeline first"></select>
-      <button class="btn btn-g btn-sm" id="btnNewWf"><i class="fas fa-plus"></i> New</button>
-      <button class="btn btn-g btn-sm" id="btnTestWf"><i class="fas fa-vial" style="color:#6366f1"></i> Test Workflow</button>
-      <button class="btn btn-p btn-sm" id="btnSaveWf"><i class="fas fa-save"></i> Save to DB</button>
-      <button class="btn btn-g btn-sm" id="btnDelWf" style="color:#ef4444" title="Delete"><i class="fas fa-trash"></i></button>
-      <span class="saved-badge" id="savedBadge"><i class="fas fa-check-circle"></i> <span id="savedTime">Saved</span></span>
-    </div>
-
-    <div class="wf-grid">
-      <div class="wf-panel left">
-        <div style="font-size:10.5px;font-weight:800;text-transform:uppercase;color:var(--text-3);margin-bottom:8px">Add Action / Step</div>
-        <div class="pal-node" data-add="whatsapp"><i class="fab fa-whatsapp" style="color:#25d366;font-size:15px"></i> Send WABA Template</div>
-        <div class="pal-node" data-add="email"><i class="fas fa-envelope" style="color:#3b82f6;font-size:14px"></i> Send Email</div>
-        <div class="pal-node" data-add="ai_reply"><i class="fas fa-robot" style="color:#8b5cf6;font-size:14px"></i> AI Agent Reply</div>
-        <div class="pal-node" data-add="delay"><i class="fas fa-clock" style="color:#f59e0b;font-size:14px"></i> Custom Delay</div>
-        <div class="pal-node" data-add="move_stage"><i class="fas fa-arrow-right" style="color:#10b981;font-size:14px"></i> Move Deal Stage</div>
-      </div>
-
-      <div class="wf-canvas" id="wfCanvas"></div>
-      <div class="wf-panel right" id="wfInspector"></div>
-    </div>
+    <main class="page" id="wfRoot"></main>
   </div>
 </div>
-
 <script src="js/config.js"></script>
 <script src="js/db.js"></script>
+<script src="js/engines.js"></script>
 <script src="js/layout.js"></script>
 <script>
-(async function(){
-  const ctx = await NexusUI.bootPage("workflows", "FlowForge Workflows");
-  const cid = ctx.companyId;
-  const esc = NexusUI.esc;
+(async () => {
+  const { companyId } = await NexusUI.bootPage("workflows", "Workflows");
+  if (!companyId) return;
+  const { esc, icon, toast, openModal, closeModal, lockedState, emptyState } = NexusUI;
 
-  let [workflows, pipes, stages, templates, leads] = await Promise.all([
-    NexoraDB.fetchWorkflows(cid),
-    NexoraDB.fetchPipelines(cid),
-    NexoraDB.fetchStages(cid),
-    NexoraDB.fetchTemplates(cid),
-    NexoraDB.fetchLeads(cid)
-  ]);
+  const WF_TYPES = {
+    trigger: { label: "Trigger", color: "#3b82f6", subtypes: { form_submitted: "Form Submitted", new_lead: "New Lead Created", stage_change: "Deal Stage Changed", on_message: "Inbound WABA / Email" } },
+    action: { label: "Action", color: "#10b981", subtypes: { send_whatsapp: "Send WhatsApp", send_email: "Send Email", assign_lead: "Assign Lead (Rule)", assign_user: "Assign User", move_stage: "Move Deal Stage", ai_reply: "AI Agent Reply", create_task: "Create Task" } },
+    condition: { label: "Condition", color: "#f59e0b", subtypes: { field_equals: "Field Equals" } },
+    delay: { label: "Delay", color: "#8b5cf6", subtypes: { wait: "Wait" } }
+  };
+  const uid = (p) => p + "_" + Math.random().toString(36).slice(2, 8);
+  const wfLabel = (n) => WF_TYPES[n.type]?.subtypes[n.subtype] || n.type;
 
-  function blankWf() {
-    const pid = pipes[0]?.id || "";
-    const firstStage = stages.filter(s => s.pipeline_id === pid).sort((a,b)=>(a.position||0)-(b.position||0))[0];
+  let products = [], pipelines = [], stages = [], forms = [], templates = [], users = [], rules = [], leads = [], workflows = [];
+  let filterProd = "all", editingId = null, selNode = null, selEdge = null;
+  let pan = { x: 0, y: 0 }, zoom = 1, cleanup = null;
+
+  async function load() {
+    [products, pipelines, stages, forms, templates, users, rules, leads, workflows] = await Promise.all([
+      NexoraDB.fetchProducts(companyId),
+      NexoraDB.fetchPipelines(companyId),
+      NexoraDB.fetchStages(companyId),
+      NexoraDB.fetchForms(companyId),
+      NexoraDB.fetchTemplates(companyId),
+      NexoraDB.fetchUsers(companyId),
+      NexoraDB.fetchAssignmentRules(companyId),
+      NexoraDB.fetchLeads(companyId),
+      NexoraDB.fetchWorkflows(companyId)
+    ]);
+    // Ensure legacy workflows have graph_data
+    workflows.forEach((w) => {
+      if (!w.graph_data || !Array.isArray(w.graph_data.nodes)) {
+        w.graph_data = { nodes: [{ id: uid("n"), type: "trigger", subtype: w.trigger_type || "new_lead", x: 80, y: 160, config: {} }], edges: [] };
+      }
+      if (!w.product_id && products[0]) w.product_id = products[0].id;
+    });
+    render();
+  }
+
+  function validateWf(w) {
+    return NexusValidators.workflow(w, { products, pipelines, forms, templates, assignmentRules: rules });
+  }
+
+  function wfSummary(n) {
+    const c = n.config || {};
+    if (n.subtype === "form_submitted") return `Form: <b>${esc(forms.find((x) => x.id === c.formId)?.name || "Not set")}</b>`;
+    if (n.subtype === "send_whatsapp" || n.subtype === "send_email") return `Template: <b>${esc(templates.find((x) => x.id === c.templateId)?.name || "Not set")}</b>`;
+    if (n.subtype === "assign_lead") return `Rule: <b>${esc(rules.find((x) => x.id === c.ruleId)?.name || "Not set")}</b>`;
+    if (n.subtype === "assign_user") return `To: <b>${esc(users.find((x) => x.id === c.userId)?.name || "Not set")}</b>`;
+    if (n.subtype === "move_stage") return `Stage: <b>${esc(stages.find((x) => x.id === c.stageId)?.name || "Not set")}</b>`;
+    if (n.subtype === "wait") return `Wait <b>${c.amount || 1} ${esc(c.unit || "hours")}</b>`;
+    if (n.subtype === "field_equals") return `<b>${esc(c.field || "field")}</b> = <b>${esc(c.value || "")}</b>`;
+    if (n.subtype === "create_task") return `Task: <b>${esc(c.title || "Follow up")}</b>`;
+    if (n.subtype === "ai_reply") return `Auto-reply via AI (${esc(c.channel || "whatsapp")})`;
+    if (n.subtype === "stage_change") return `Stage: <b>${esc(c.stageName || "Any stage")}</b>`;
+    if (n.subtype === "on_message") return "On inbound WhatsApp / Email";
+    return "When a new lead is created";
+  }
+
+  // Compile graph into linear steps array so api/run-workflows.js can execute real automations
+  function compileWorkflow(w) {
+    const nodes = w.graph_data?.nodes || [], edges = w.graph_data?.edges || [];
+    const trig = nodes.find((n) => n.type === "trigger");
+    const steps = [];
+    let cur = trig, guard = 0;
+    while (cur && guard++ < 40) {
+      const edge = edges.find((e) => e.from === cur.id);
+      if (!edge) break;
+      cur = nodes.find((n) => n.id === edge.to);
+      if (!cur) break;
+      const c = cur.config || {};
+      if (cur.subtype === "send_whatsapp") {
+        const t = templates.find((x) => x.id === c.templateId);
+        steps.push({ type: "whatsapp", template_id: c.templateId || null, meta_template_name: t?.meta_template_name || null, meta_language: t?.meta_language || "en_US", message: t?.body || "" });
+      } else if (cur.subtype === "send_email") {
+        const t = templates.find((x) => x.id === c.templateId);
+        steps.push({ type: "email", template_id: c.templateId || null, subject: t?.subject || "Follow-up", message: t?.body || "" });
+      } else if (cur.subtype === "wait") {
+        steps.push({ type: "delay", delay_value: Number(c.amount || 1), delay_unit: c.unit || "hours" });
+      } else if (cur.subtype === "move_stage") {
+        steps.push({ type: "move_stage", stage_id: c.stageId || null });
+      } else if (cur.subtype === "ai_reply") {
+        steps.push({ type: "ai_reply", channel: c.channel || "whatsapp" });
+      } else if (cur.subtype === "assign_lead") {
+        steps.push({ type: "assign_lead", rule_id: c.ruleId || null });
+      }
+    }
+    const trigStage = trig?.config?.stageName || "";
+    const prodPipe = pipelines.find((p) => p.product_id === w.product_id);
     return {
-      id: null, name: "New Automation Flow", active: true,
-      pipeline_id: pid,
-      trigger_type: "stage_change",
-      trigger_config: { pipeline_id: pid, stage_id: firstStage?.id || "", stage_name: firstStage?.name || "" },
-      steps: []
+      trigger_type: trig?.subtype || "new_lead",
+      pipeline_id: prodPipe?.id || w.pipeline_id || null,
+      trigger_config: { ...(trig?.config || {}), product_id: w.product_id, stage_name: trigStage },
+      steps
     };
   }
 
-  let cur = workflows[0] ? JSON.parse(JSON.stringify(workflows[0])) : blankWf();
-  if (!cur.pipeline_id) cur.pipeline_id = cur.trigger_config?.pipeline_id || pipes[0]?.id || "";
-  let selIdx = -1; // -1 = Trigger node, >= 0 = step index
-
-  function getPipeStages(pid) {
-    return stages.filter(s => s.pipeline_id === pid).sort((a,b) => (a.position||0) - (b.position||0));
-  }
-
-  function renderTopControls() {
-    document.getElementById("wfSelect").innerHTML = workflows.map(w => `<option value="${w.id}" ${cur.id === w.id ? "selected" : ""}>${esc(w.name)}</option>`).join("") || `<option value="">Unsaved Flow</option>`;
-    document.getElementById("wfName").value = cur.name || "";
-    document.getElementById("wfPipeline").innerHTML = pipes.map(p => `<option value="${p.id}" ${cur.pipeline_id === p.id ? "selected" : ""}>Pipeline: ${esc(p.name)}</option>`).join("") || `<option value="">No Pipeline</option>`;
-  }
-
-  function renderCanvas() {
-    const pipeName = pipes.find(p => p.id === cur.pipeline_id)?.name || "All Pipelines";
-    const stName = cur.trigger_config?.stage_name || "Any Stage";
-    let html = `
-      <div class="wf-node ${selIdx === -1 ? "sel" : ""}" data-idx="-1">
-        <div style="font-size:10px;font-weight:800;text-transform:uppercase;color:#6366f1;margin-bottom:4px">TRIGGER · ${esc(pipeName)}</div>
-        <div style="font-size:14px;font-weight:700"><i class="fas fa-bolt" style="color:#f59e0b;margin-right:6px"></i> ${cur.trigger_type === "new_lead" ? "New Lead Created" : cur.trigger_type === "inbound_msg" ? "WABA / Email Received" : "Stage Changed"}</div>
-        <div style="font-size:12px;color:var(--text-2);margin-top:4px">Stage: <strong>${esc(stName)}</strong></div>
-      </div>`;
-
-    (cur.steps || []).forEach((st, i) => {
-      html += `<div class="wf-conn"></div>
-      <div class="wf-node ${selIdx === i ? "sel" : ""}" data-idx="${i}">
-        <div style="display:flex;justify-content:space-between;align-items:center">
-          <span style="font-size:10px;font-weight:800;text-transform:uppercase;color:var(--text-3)">STEP ${i + 1} · ${esc(st.type)}</span>
-          <button class="btn btn-g btn-sm" style="padding:2px 6px;color:#ef4444" data-rm="${i}"><i class="fas fa-times"></i></button>
-        </div>
-        <div style="font-size:13.5px;font-weight:700;margin-top:4px">${
-          st.type === "whatsapp" ? `<i class="fab fa-whatsapp" style="color:#25d366"></i> WABA Template: ${esc(st.meta_template_name || "Select template...")}` :
-          st.type === "email" ? `<i class="fas fa-envelope" style="color:#3b82f6"></i> Email: ${esc(st.subject || "Follow-up")}` :
-          st.type === "delay" ? `<i class="fas fa-clock" style="color:#f59e0b"></i> Wait ${st.delay_value || 1} ${st.delay_unit || "hours"}` :
-          st.type === "move_stage" ? `<i class="fas fa-arrow-right" style="color:#10b981"></i> Move to: ${esc(st.target_stage_name || "Select stage...")}` :
-          `<i class="fas fa-robot" style="color:#8b5cf6"></i> AI Agent Auto-Reply`
-        }</div>
-      </div>`;
-    });
-
-    document.getElementById("wfCanvas").innerHTML = html;
-    document.querySelectorAll("[data-idx]").forEach(el => el.onclick = (e) => { if (e.target.closest("[data-rm]")) return; selIdx = +el.dataset.idx; renderCanvas(); renderInspector(); });
-    document.querySelectorAll("[data-rm]").forEach(b => b.onclick = () => { cur.steps.splice(+b.dataset.rm, 1); selIdx = -1; renderCanvas(); renderInspector(); });
-  }
-
-  function renderInspector() {
-    const box = document.getElementById("wfInspector");
-    const pipeStages = getPipeStages(cur.pipeline_id);
-
-    if (selIdx === -1) {
-      box.innerHTML = `
-        <h3 style="font-size:14px;font-weight:800;margin-bottom:12px">Trigger Inspector</h3>
-        <div style="display:grid;gap:10px">
-          <div><label class="lbl">1. Select Pipeline</label>
-            <select class="inp" id="iPipe">${pipes.map(p => `<option value="${p.id}" ${cur.pipeline_id === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
-          </div>
-          <div><label class="lbl">2. Trigger Event</label>
-            <select class="inp" id="iTrig">
-              <option value="stage_change" ${cur.trigger_type === "stage_change" ? "selected" : ""}>Stage Changed</option>
-              <option value="new_lead" ${cur.trigger_type === "new_lead" ? "selected" : ""}>New Lead Created</option>
-              <option value="inbound_msg" ${cur.trigger_type === "inbound_msg" ? "selected" : ""}>WABA / Email Received</option>
-            </select>
-          </div>
-          <div><label class="lbl">3. Pipeline Stage (Filtered)</label>
-            <select class="inp" id="iStage">
-              <option value="">— Any Stage in Pipeline —</option>
-              ${pipeStages.map(s => `<option value="${s.id}" data-name="${esc(s.name)}" ${cur.trigger_config?.stage_id === s.id || cur.trigger_config?.stage_name === s.name ? "selected" : ""}>${esc(s.name)}</option>`).join("")}
-            </select>
-          </div>
-        </div>`;
-      document.getElementById("iPipe").onchange = (e) => {
-        cur.pipeline_id = e.target.value;
-        cur.trigger_config = { pipeline_id: cur.pipeline_id, stage_id: "", stage_name: "" };
-        renderTopControls(); renderCanvas(); renderInspector();
-      };
-      document.getElementById("iTrig").onchange = (e) => { cur.trigger_type = e.target.value; renderCanvas(); };
-      document.getElementById("iStage").onchange = (e) => {
-        const opt = e.target.selectedOptions[0];
-        cur.trigger_config = { pipeline_id: cur.pipeline_id, stage_id: e.target.value, stage_name: opt?.dataset?.name || "" };
-        renderCanvas();
-      };
+  function render() {
+    if (cleanup) { cleanup(); cleanup = null; }
+    const root = document.getElementById("wfRoot");
+    if (!products.length) {
+      root.innerHTML = `<div class="page-head"><div><h1>Workflows</h1><p>Automate follow-ups, assignments, and messaging.</p></div></div>` +
+        lockedState({ title: "Add a product first", message: "Workflows are scoped to a product so forms, templates, and rules never conflict.", ctaLabel: "Go to Products", ctaHref: "products.html", iconName: "product" });
       return;
     }
 
-    const st = cur.steps[selIdx];
-    if (!st) return;
-    if (st.type === "whatsapp") {
-      box.innerHTML = `
-        <h3 style="font-size:14px;font-weight:800;margin-bottom:12px">Send WABA Template</h3>
-        <div style="display:grid;gap:10px">
-          <div><label class="lbl">Select WABA Template</label>
-            <select class="inp" id="sTpl">
-              <option value="">— Select Approved Template —</option>
-              ${templates.map(t => `<option value="${esc(t.meta_template_name || t.name)}" data-lang="${esc(t.meta_language || "en_US")}" data-body="${esc(t.body || "")}" ${(st.meta_template_name === (t.meta_template_name || t.name)) ? "selected" : ""}>${esc(t.name)} (${esc(t.approval_status || "DRAFT")})</option>`).join("")}
-            </select>
-          </div>
-          <div><label class="lbl">Fallback Message</label><textarea class="inp" id="sMsg" rows="3">${esc(st.message || "")}</textarea></div>
-        </div>`;
-      document.getElementById("sTpl").onchange = (e) => {
-        const o = e.target.selectedOptions[0];
-        st.meta_template_name = e.target.value;
-        st.meta_language = o?.dataset?.lang || "en_US";
-        if (!st.message && o?.dataset?.body) { st.message = o.dataset.body; document.getElementById("sMsg").value = st.message; }
-        renderCanvas();
-      };
-      document.getElementById("sMsg").oninput = (e) => st.message = e.target.value;
-    } else if (st.type === "email") {
-      box.innerHTML = `<h3 style="font-size:14px;font-weight:800;margin-bottom:12px">Send Email</h3>
-        <div style="display:grid;gap:10px">
-          <div><label class="lbl">Subject</label><input class="inp" id="sSubj" value="${esc(st.subject || "")}"></div>
-          <div><label class="lbl">Body</label><textarea class="inp" id="sBody" rows="4">${esc(st.message || "")}</textarea></div>
-        </div>`;
-      document.getElementById("sSubj").oninput = (e) => { st.subject = e.target.value; renderCanvas(); };
-      document.getElementById("sBody").oninput = (e) => st.message = e.target.value;
-    } else if (st.type === "delay") {
-      box.innerHTML = `<h3 style="font-size:14px;font-weight:800;margin-bottom:12px">Custom Delay</h3>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-          <div><label class="lbl">Amount</label><input class="inp" type="number" id="sVal" value="${st.delay_value || 1}"></div>
-          <div><label class="lbl">Unit</label><select class="inp" id="sUnit">${["minutes","hours","days","weeks"].map(u => `<option ${st.delay_unit === u ? "selected" : ""}>${u}</option>`).join("")}</select></div>
-        </div>`;
-      document.getElementById("sVal").oninput = (e) => { st.delay_value = Number(e.target.value || 1); renderCanvas(); };
-      document.getElementById("sUnit").onchange = (e) => { st.delay_unit = e.target.value; renderCanvas(); };
-    } else if (st.type === "move_stage") {
-      box.innerHTML = `<h3 style="font-size:14px;font-weight:800;margin-bottom:12px">Move Deal Stage</h3>
-        <div><label class="lbl">Target Stage (Current Pipeline)</label>
-          <select class="inp" id="sMove">${pipeStages.map(s => `<option value="${s.id}" data-name="${esc(s.name)}" ${st.target_stage_id === s.id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>
-        </div>`;
-      document.getElementById("sMove").onchange = (e) => { st.target_stage_id = e.target.value; st.target_stage_name = e.target.selectedOptions[0]?.dataset?.name || ""; renderCanvas(); };
-    } else {
-      box.innerHTML = `<h3 style="font-size:14px;font-weight:800;margin-bottom:8px">AI Agent Auto-Reply</h3><p style="font-size:12.5px;color:var(--text-2)">Automatically replies using your AI Setup + all listed Products & Pricing.</p>`;
+    if (editingId) {
+      const wf = workflows.find((w) => w.id === editingId);
+      if (wf) { renderEditor(root, wf); return; }
+      editingId = null;
     }
+
+    const list = filterProd === "all" ? workflows : workflows.filter((w) => w.product_id === filterProd);
+    root.innerHTML = `
+      <div class="page-head">
+        <div><h1>Workflows</h1><p>${list.length} workflow${list.length === 1 ? "" : "s"} · n8n-style canvas with pan, zoom, draggable nodes & product-scoped validation.</p></div>
+        <div class="row">
+          <select class="select" style="width:190px" id="fProd">
+            <option value="all" ${filterProd === "all" ? "selected" : ""}>All products</option>
+            ${products.map((p) => `<option value="${p.id}" ${filterProd === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}
+          </select>
+          <button class="btn primary" id="btnNewWf">${icon("plus")} New workflow</button>
+        </div>
+      </div>
+      ${!list.length ? emptyState("No workflows yet", "Create a workflow to automate messaging and lead routing.", "workflow") : `
+      <div class="grid g2">${list.map((w) => {
+        const p = products.find((x) => x.id === w.product_id);
+        const err = validateWf(w);
+        const nodes = w.graph_data?.nodes || [], edges = w.graph_data?.edges || [];
+        return `<div class="card">
+          <div class="card-head"><div><h3>${esc(w.name)}</h3><div class="sub">${esc(p?.name || "—")}</div></div><span class="badge ${w.active ? "b-green" : "b-gray"}">${w.active ? "ACTIVE" : "DRAFT"}</span></div>
+          <div class="card-body">
+            <div class="row" style="gap:5px;margin-bottom:12px">
+              ${err ? `<span class="badge b-red">${icon("warn")} ${esc(err)}</span>` : `<span class="badge b-green">Valid</span>`}
+              <span class="badge b-gray">${nodes.length} nodes</span>
+              <span class="badge b-gray">${edges.length} connections</span>
+            </div>
+            <div class="row">
+              <button class="btn sm primary" data-open="${w.id}">${icon("edit")} Open editor</button>
+              <button class="btn sm" data-tog="${w.id}">${icon("bolt")} ${w.active ? "Pause" : "Activate"}</button>
+              <button class="btn sm icon danger" style="margin-left:auto" data-del="${w.id}">${icon("trash")}</button>
+            </div>
+          </div>
+        </div>`;
+      }).join("")}</div>`}`;
+
+    document.getElementById("fProd").onchange = (e) => { filterProd = e.target.value; render(); };
+    document.getElementById("btnNewWf").onclick = async () => {
+      const pid = filterProd === "all" ? products[0].id : filterProd;
+      const saved = await NexoraDB.saveWorkflow(companyId, {
+        name: "Untitled Workflow", product_id: pid, trigger_type: "new_lead", active: false,
+        graph_data: { nodes: [{ id: uid("n"), type: "trigger", subtype: "new_lead", x: 80, y: 160, config: {} }], edges: [] }
+      });
+      workflows = await NexoraDB.fetchWorkflows(companyId);
+      editingId = saved.id; selNode = null; selEdge = null; pan = { x: 0, y: 0 }; zoom = 1;
+      render(); toast("Workflow created", "info");
+    };
+    root.querySelectorAll("[data-open]").forEach((b) => { b.onclick = () => { editingId = b.dataset.open; selNode = null; selEdge = null; pan = { x: 0, y: 0 }; zoom = 1; render(); }; });
+    root.querySelectorAll("[data-tog]").forEach((b) => {
+      b.onclick = async () => {
+        const w = workflows.find((x) => x.id === b.dataset.tog);
+        if (!w.active) { const err = validateWf(w); if (err) return toast("Fix validation first: " + err, "err"); }
+        w.active = !w.active;
+        await NexoraDB.saveWorkflow(companyId, { ...w, ...compileWorkflow(w) });
+        toast(`Workflow ${w.active ? "activated" : "paused"}`, "info"); render();
+      };
+    });
+    root.querySelectorAll("[data-del]").forEach((b) => {
+      b.onclick = async () => { if (!confirm("Delete this workflow?")) return; await NexoraDB.deleteWorkflow(b.dataset.del); toast("Workflow deleted", "info"); load(); };
+    });
   }
 
-  document.querySelectorAll("[data-add]").forEach(el => el.onclick = () => {
-    const t = el.dataset.add;
-    cur.steps = cur.steps || [];
-    cur.steps.push({ type: t, delay_value: 1, delay_unit: "hours" });
-    selIdx = cur.steps.length - 1;
-    renderCanvas(); renderInspector();
-  });
+  function renderEditor(root, wf) {
+    const err = validateWf(wf);
+    const nodes = wf.graph_data.nodes, edges = wf.graph_data.edges;
+    const prod = products.find((p) => p.id === wf.product_id);
 
-  document.getElementById("wfPipeline").onchange = (e) => {
-    cur.pipeline_id = e.target.value;
-    cur.trigger_config = { pipeline_id: cur.pipeline_id, stage_id: "", stage_name: "" };
-    renderCanvas(); renderInspector();
-  };
-  document.getElementById("wfName").oninput = (e) => cur.name = e.target.value;
-  document.getElementById("wfSelect").onchange = (e) => {
-    const found = workflows.find(w => w.id === e.target.value);
-    if (found) { cur = JSON.parse(JSON.stringify(found)); if (!cur.pipeline_id) cur.pipeline_id = cur.trigger_config?.pipeline_id || pipes[0]?.id || ""; selIdx = -1; renderTopControls(); renderCanvas(); renderInspector(); }
-  };
-  document.getElementById("btnNewWf").onclick = () => { cur = blankWf(); selIdx = -1; renderTopControls(); renderCanvas(); renderInspector(); };
-
-  document.getElementById("btnSaveWf").onclick = async () => {
-    const btn = document.getElementById("btnSaveWf");
-    NexusUI.setBtnLoading(btn, true, "Saving...");
-    try {
-      cur.name = document.getElementById("wfName").value.trim() || "Untitled Workflow";
-      const saved = await NexoraDB.saveWorkflow(cid, cur);
-      if (saved) cur.id = saved.id;
-      workflows = await NexoraDB.fetchWorkflows(cid);
-      renderTopControls();
-      const b = document.getElementById("savedBadge");
-      document.getElementById("savedTime").textContent = "Saved " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-      b.classList.add("on");
-      NexusUI.toast("Workflow saved successfully!");
-    } catch (err) { NexusUI.toast("Save failed: " + err.message, "err"); }
-    NexusUI.setBtnLoading(btn, false);
-  };
-
-  document.getElementById("btnDelWf").onclick = async () => {
-    if (!cur.id || !confirm("Delete this workflow?")) return;
-    await NexoraDB.deleteWorkflow(cur.id);
-    workflows = await NexoraDB.fetchWorkflows(cid);
-    cur = workflows[0] ? JSON.parse(JSON.stringify(workflows[0])) : blankWf();
-    selIdx = -1; renderTopControls(); renderCanvas(); renderInspector();
-    NexusUI.toast("Workflow deleted.");
-  };
-
-  // TEST WORKFLOW -> Show all live leads matching Pipeline & Stage condition
-  document.getElementById("btnTestWf").onclick = async () => {
-    const btn = document.getElementById("btnTestWf");
-    NexusUI.setBtnLoading(btn, true, "Checking leads...");
-    leads = (await NexoraDB.fetchLeads(cid)).filter(l => !l.is_hidden);
-    NexusUI.setBtnLoading(btn, false);
-
-    const pid = cur.pipeline_id;
-    const sid = cur.trigger_config?.stage_id;
-    const matched = leads.filter(l => (!pid || l.pipeline_id === pid) && (!sid || l.stage_id === sid));
-    const stMap = new Map(stages.map(s => [s.id, s.name]));
-
-    NexusUI.openModal(`
-      <div class="modal-h"><h3><i class="fas fa-vial" style="color:#6366f1"></i> Test Workflow — Matching Leads (${matched.length})</h3><button class="btn btn-g btn-sm" onclick="closeModal()"><i class="fas fa-times"></i></button></div>
-      <p style="font-size:12.5px;color:var(--text-2);margin:6px 0 12px">Showing all live leads currently matching <strong>${esc(pipes.find(p=>p.id===pid)?.name || "All Pipelines")}</strong> → <strong>${esc(cur.trigger_config?.stage_name || "Any Stage")}</strong>.</p>
-      <div style="max-height:320px;overflow-y:auto;border:1px solid var(--border);border-radius:10px">
-        <table class="tbl">
-          <thead><tr><th>Lead</th><th>Phone</th><th>Stage</th><th>Action</th></tr></thead>
-          <tbody>
-            ${matched.length ? matched.map(l => `<tr>
-              <td><strong>${esc(l.name)}</strong><div style="font-size:11px;color:var(--text-3)">${esc(l.email || "")}</div></td>
-              <td>${esc(l.phone || "—")}</td>
-              <td><span class="mode-pill">${esc(stMap.get(l.stage_id) || "—")}</span></td>
-              <td><button class="btn btn-p btn-sm" data-run-lead="${l.id}" data-run-name="${esc(l.name)}">Run Test</button></td>
-            </tr>`).join("") : `<tr><td colspan="4" style="text-align:center;padding:24px;color:var(--text-3)">No leads currently sit on this stage/condition.</td></tr>`}
-          </tbody>
-        </table>
+    root.innerHTML = `
+      <div class="page-head" style="margin-bottom:10px">
+        <div>
+          <a href="#" id="backList" style="font-size:12px;color:var(--text-muted);text-decoration:none">← Workflows</a>
+          <div class="row" style="margin-top:4px;gap:8px">
+            <input class="input" id="wfNameInp" value="${esc(wf.name)}" style="font-size:18px;font-weight:800;border:none;background:transparent;padding:0;width:auto;min-width:220px;box-shadow:none">
+            <span class="badge ${wf.active ? "b-green" : "b-gray"}" id="wfStatus">${wf.active ? "ACTIVE" : "DRAFT"}</span>
+            <span class="badge b-purple">${esc(prod?.name || "—")}</span>
+            <span class="badge ${err ? "b-red" : "b-green"}" id="wfValBadge">${err ? "Invalid" : "Valid"}</span>
+          </div>
+          <p style="font-size:12px;margin-top:2px" id="wfMeta">${nodes.length} nodes · ${edges.length} connections · drag background to pan, scroll to zoom</p>
+        </div>
+        <div class="row">
+          <button class="btn" id="btnRun">${icon("play")} Test run</button>
+          <button class="btn" id="btnFit">${icon("eye")} Fit view</button>
+          <button class="btn" id="btnSave">${icon("check")} Save</button>
+          <button class="btn primary" id="btnToggle">${icon("bolt")} ${wf.active ? "Pause" : "Activate"}</button>
+        </div>
       </div>
-    `);
+      <div class="val-banner" id="wfBanner" style="display:${err ? "flex" : "none"};margin-bottom:10px">${icon("warn")} <span id="wfBannerMsg">${esc(err || "")}</span></div>
+      <div class="wf-layout">
+        <div class="wf-palette">
+          <div class="hd">Node palette</div>
+          ${Object.entries(WF_TYPES).map(([k, v]) => `<div class="wf-pal-item" data-add-type="${k}"><span class="dot" style="background:${v.color}"></span><span>${v.label}</span></div>`).join("")}
+          <div class="hint" style="padding:10px 4px">Click to add node at center. Drag from right dot to left dot to connect.</div>
+        </div>
+        <div class="wf-canvas-wrap">
+          <div class="wf-canvas" id="wfCanvas">
+            <div class="wf-inner" id="wfInner"><svg class="wf-edges" id="wfEdges"></svg></div>
+            <div class="wf-zoombar">
+              <button id="zOut">−</button><div class="zoom-val" id="zVal">${Math.round(zoom * 100)}%</div>
+              <button id="zIn">+</button><button id="zFit" title="Fit view">⊡</button>
+            </div>
+          </div>
+        </div>
+        <div class="wf-config" id="wfConfig"></div>
+      </div>`;
 
-    document.querySelectorAll("[data-run-lead]").forEach(b => b.onclick = async () => {
-      if (!cur.id) { NexusUI.toast("Save workflow first before running a live test.", "err"); return; }
-      NexusUI.setBtnLoading(b, true, "Running...");
-      try {
-        const r = await fetch("/api/trigger-workflow", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ companyId: cid, triggerType: cur.trigger_type, leadId: b.dataset.runLead, leadName: b.dataset.runName, stageName: cur.trigger_config?.stage_name || "" })
+    const canvas = document.getElementById("wfCanvas");
+    const inner = document.getElementById("wfInner");
+    const edgesSvg = document.getElementById("wfEdges");
+    const applyTransform = () => {
+      inner.style.transform = `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`;
+      document.getElementById("zVal").textContent = Math.round(zoom * 100) + "%";
+    };
+    const refreshVal = () => {
+      const e = validateWf(wf);
+      document.getElementById("wfValBadge").className = "badge " + (e ? "b-red" : "b-green");
+      document.getElementById("wfValBadge").textContent = e ? "Invalid" : "Valid";
+      document.getElementById("wfBanner").style.display = e ? "flex" : "none";
+      document.getElementById("wfBannerMsg").textContent = e || "";
+      document.getElementById("wfMeta").textContent = `${wf.graph_data.nodes.length} nodes · ${wf.graph_data.edges.length} connections · drag background to pan, scroll to zoom`;
+    };
+    const persist = async () => {
+      await NexoraDB.saveWorkflow(companyId, { ...wf, ...compileWorkflow(wf) });
+      refreshVal();
+    };
+
+    function renderEdges() {
+      edgesSvg.innerHTML = "";
+      wf.graph_data.edges.forEach((e) => {
+        const a = wf.graph_data.nodes.find((n) => n.id === e.from), b = wf.graph_data.nodes.find((n) => n.id === e.to);
+        if (!a || !b) return;
+        const x1 = a.x + 225, y1 = a.y + 58, x2 = b.x, y2 = b.y + 58;
+        const dx = Math.max(60, Math.abs(x2 - x1) / 2);
+        const d = `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`;
+        const hit = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        hit.setAttribute("d", d); hit.setAttribute("class", "wf-edge-hit");
+        hit.onclick = (ev) => { ev.stopPropagation(); selEdge = e.id; selNode = null; renderNodes(); renderEdges(); renderConfig(); };
+        edgesSvg.appendChild(hit);
+        const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        p.setAttribute("d", d); p.setAttribute("class", "wf-edge" + (selEdge === e.id ? " selected" : ""));
+        edgesSvg.appendChild(p);
+      });
+    }
+
+    function renderNodes() {
+      inner.querySelectorAll(".wf-node").forEach((el) => el.remove());
+      wf.graph_data.nodes.forEach((n) => {
+        const meta = WF_TYPES[n.type] || WF_TYPES.action;
+        const el = document.createElement("div");
+        el.className = `wf-node ${n.type} ${selNode === n.id ? "selected" : ""}`;
+        el.style.left = n.x + "px"; el.style.top = n.y + "px";
+        el.innerHTML = `
+          <div class="wf-handle in" data-node="${n.id}"></div>
+          <div class="wf-node-head"><span class="dot" style="background:${meta.color}"></span><span>${meta.label}</span>
+            <button class="x" data-deln="${n.id}">${icon("x")}</button></div>
+          <div class="wf-node-body"><b>${esc(wfLabel(n))}</b><br>${wfSummary(n)}</div>
+          <div class="wf-node-foot"><button class="wf-add" data-after="${n.id}">+ Add next step</button></div>
+          <div class="wf-handle out" data-node="${n.id}"></div>`;
+        inner.appendChild(el);
+
+        el.querySelector("[data-deln]").onclick = (ev) => {
+          ev.stopPropagation();
+          wf.graph_data.nodes = wf.graph_data.nodes.filter((x) => x.id !== n.id);
+          wf.graph_data.edges = wf.graph_data.edges.filter((x) => x.from !== n.id && x.to !== n.id);
+          if (selNode === n.id) selNode = null;
+          renderNodes(); renderEdges(); renderConfig(); refreshVal();
+        };
+        el.querySelector("[data-after]").onclick = (ev) => { ev.stopPropagation(); openAddAfterModal(n); };
+
+        // Node dragging
+        el.addEventListener("mousedown", (ev) => {
+          if (ev.target.closest("button") || ev.target.closest(".wf-handle")) return;
+          ev.stopPropagation();
+          const sx = ev.clientX, sy = ev.clientY, nx = n.x, ny = n.y;
+          let moved = false;
+          const mv = (e2) => {
+            if (Math.abs(e2.clientX - sx) + Math.abs(e2.clientY - sy) > 3) moved = true;
+            n.x = Math.round(nx + (e2.clientX - sx) / zoom);
+            n.y = Math.round(ny + (e2.clientY - sy) / zoom);
+            el.style.left = n.x + "px"; el.style.top = n.y + "px";
+            renderEdges();
+          };
+          const up = () => {
+            window.removeEventListener("mousemove", mv);
+            window.removeEventListener("mouseup", up);
+            if (!moved) { selNode = n.id; selEdge = null; renderNodes(); renderEdges(); renderConfig(); }
+          };
+          window.addEventListener("mousemove", mv);
+          window.addEventListener("mouseup", up);
         });
-        const d = await r.json().catch(() => ({}));
-        NexusUI.toast(d.ok ? `Workflow executed for ${b.dataset.runName}!` : (d.error || "Test failed"), d.ok ? "ok" : "err");
-      } catch (err) { NexusUI.toast("Error: " + err.message, "err"); }
-      NexusUI.setBtnLoading(b, false);
-    });
-  };
 
-  renderTopControls(); renderCanvas(); renderInspector();
+        // Out handle connection drag
+        el.querySelector(".wf-handle.out").addEventListener("mousedown", (ev) => {
+          ev.stopPropagation(); ev.preventDefault();
+          const tmp = document.createElementNS("http://www.w3.org/2000/svg", "path");
+          tmp.setAttribute("class", "wf-edge"); tmp.setAttribute("stroke-dasharray", "4 4");
+          edgesSvg.appendChild(tmp);
+          const mv = (e2) => {
+            const rect = canvas.getBoundingClientRect();
+            const x2 = (e2.clientX - rect.left - pan.x) / zoom;
+            const y2 = (e2.clientY - rect.top - pan.y) / zoom;
+            const x1 = n.x + 225, y1 = n.y + 58;
+            const dx = Math.max(60, Math.abs(x2 - x1) / 2);
+            tmp.setAttribute("d", `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`);
+          };
+          const up = (e2) => {
+            window.removeEventListener("mousemove", mv);
+            window.removeEventListener("mouseup", up);
+            tmp.remove();
+            const hit = document.elementFromPoint(e2.clientX, e2.clientY)?.closest(".wf-handle.in");
+            if (hit) {
+              const dst = hit.dataset.node;
+              if (dst !== n.id && !wf.graph_data.edges.some((x) => x.from === n.id && x.to === dst)) {
+                wf.graph_data.edges.push({ id: uid("e"), from: n.id, to: dst });
+                renderEdges(); refreshVal(); toast("Connected", "info");
+              }
+            }
+          };
+          window.addEventListener("mousemove", mv);
+          window.addEventListener("mouseup", up);
+        });
+      });
+    }
+
+    function renderConfig() {
+      const box = document.getElementById("wfConfig");
+      const edge = selEdge ? wf.graph_data.edges.find((e) => e.id === selEdge) : null;
+      if (edge) {
+        box.innerHTML = `<div class="hd"><span>Connection</span></div><div class="body"><div class="hint" style="margin-bottom:12px">Selected edge connecting two nodes.</div><button class="btn danger sm" id="btnDelEdge">${icon("trash")} Delete connection</button></div>`;
+        document.getElementById("btnDelEdge").onclick = () => { wf.graph_data.edges = wf.graph_data.edges.filter((x) => x.id !== edge.id); selEdge = null; renderEdges(); renderConfig(); refreshVal(); };
+        return;
+      }
+      const node = selNode ? wf.graph_data.nodes.find((n) => n.id === selNode) : null;
+      if (!node) {
+        box.innerHTML = `<div class="hd"><span>Canvas</span></div><div class="body" style="font-size:12.5px;color:var(--text-muted);line-height:1.7">
+          <b style="color:var(--text)">How to use:</b><br>• Click a node to configure it<br>• Drag nodes to reposition<br>• Drag from right dot to left dot to connect<br>• Click a connection to remove it<br>• Scroll to zoom, drag background to pan
+        </div>`;
+        return;
+      }
+      node.config = node.config || {};
+      const c = node.config, meta = WF_TYPES[node.type];
+      const prodForms = forms.filter((f) => f.product_id === wf.product_id);
+      const prodPipeIds = new Set(pipelines.filter((p) => p.product_id === wf.product_id).map((p) => p.id));
+      const prodStages = stages.filter((s) => prodPipeIds.has(s.pipeline_id));
+      const prodRules = rules.filter((r) => prodPipeIds.has(r.pipeline_id));
+
+      let fields = "";
+      if (node.subtype === "form_submitted") {
+        fields = `<label class="field"><span>Form (this product) <span class="req">*</span></span><select class="select" id="cfgForm"><option value="">— pick a form —</option>${prodForms.map((f) => `<option value="${f.id}" ${c.formId === f.id ? "selected" : ""}>${esc(f.name)}</option>`).join("")}</select></label>`;
+      } else if (node.subtype === "stage_change") {
+        fields = `<label class="field"><span>Stage</span><select class="select" id="cfgStName"><option value="">— Any stage —</option>${prodStages.map((s) => `<option value="${esc(s.name)}" ${c.stageName === s.name ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></label>`;
+      } else if (node.subtype === "send_whatsapp" || node.subtype === "send_email") {
+        const ch = node.subtype === "send_whatsapp" ? "whatsapp" : "email";
+        const avail = templates.filter((t) => t.channel === ch && (!t.product_id || t.product_id === wf.product_id));
+        const curT = avail.find((x) => x.id === c.templateId);
+        fields = `<label class="field"><span>${ch === "whatsapp" ? "WhatsApp" : "Email"} Template <span class="req">*</span></span><select class="select" id="cfgTpl"><option value="">— pick a template —</option>${avail.map((t) => `<option value="${t.id}" ${c.templateId === t.id ? "selected" : ""}>${esc(t.name)}${t.product_id ? "" : " (global)"}</option>`).join("")}</select></label>
+          ${curT ? `<div class="hint"><b>Preview:</b> ${esc(NexusTemplates.resolveTemplate(curT, NexusTemplates.sampleContext(curT, { products, pipelines, leads }))).slice(0, 140)}</div>` : ""}`;
+      } else if (node.subtype === "assign_lead") {
+        fields = `<label class="field"><span>Assignment Rule</span><select class="select" id="cfgRule"><option value="">— pick a rule —</option>${prodRules.map((r) => `<option value="${r.id}" ${c.ruleId === r.id ? "selected" : ""}>${esc(r.name)}</option>`).join("")}</select></label>`;
+      } else if (node.subtype === "assign_user") {
+        fields = `<label class="field"><span>User</span><select class="select" id="cfgUser"><option value="">— select —</option>${users.map((u) => `<option value="${u.id}" ${c.userId === u.id ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select></label>`;
+      } else if (node.subtype === "move_stage") {
+        fields = `<label class="field"><span>Target Stage</span><select class="select" id="cfgStage"><option value="">— select —</option>${prodStages.map((s) => `<option value="${s.id}" ${c.stageId === s.id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></label>`;
+      } else if (node.subtype === "wait") {
+        fields = `<div class="grid g2"><label class="field"><span>Amount</span><input class="input" type="number" min="1" id="cfgAmt" value="${c.amount || 1}"></label><label class="field"><span>Unit</span><select class="select" id="cfgUnit">${["minutes","hours","days","weeks"].map((u) => `<option ${c.unit === u ? "selected" : ""}>${u}</option>`).join("")}</select></label></div>`;
+      } else if (node.subtype === "field_equals") {
+        fields = `<label class="field"><span>Field</span><input class="input" id="cfgFld" value="${esc(c.field || "")}"></label><label class="field"><span>Equals value</span><input class="input" id="cfgVal" value="${esc(c.value || "")}"></label>`;
+      } else if (node.subtype === "create_task") {
+        fields = `<label class="field"><span>Task title</span><input class="input" id="cfgTask" value="${esc(c.title || "")}"></label>`;
+      } else if (node.subtype === "ai_reply") {
+        fields = `<label class="field"><span>Channel</span><select class="select" id="cfgAiCh"><option value="whatsapp" ${c.channel !== "email" ? "selected" : ""}>WhatsApp</option><option value="email" ${c.channel === "email" ? "selected" : ""}>Email</option></select></label>`;
+      } else fields = `<div class="hint">No extra configuration required.</div>`;
+
+      box.innerHTML = `<div class="hd"><span style="display:flex;align-items:center;gap:7px"><span class="dot" style="width:8px;height:8px;border-radius:50%;background:${meta.color}"></span>${meta.label}</span></div>
+        <div class="body"><div style="font-weight:700;font-size:13.5px;margin-bottom:10px">${esc(wfLabel(node))}</div>${fields}
+          <hr style="border:none;border-top:1px solid var(--border);margin:14px 0">
+          <div class="row"><button class="btn sm" id="cfgAddAfter">${icon("plus")} Add next</button><button class="btn sm danger-soft" id="cfgDel">${icon("trash")} Delete</button></div>
+        </div>`;
+
+      const bind = (id, key, isNum = false) => { const el = document.getElementById(id); if (el) el.onchange = el.oninput = () => { c[key] = isNum ? Number(el.value || 1) : el.value; renderNodes(); refreshVal(); if (id === "cfgTpl") renderConfig(); }; };
+      bind("cfgForm", "formId"); bind("cfgStName", "stageName"); bind("cfgTpl", "templateId"); bind("cfgRule", "ruleId");
+      bind("cfgUser", "userId"); bind("cfgStage", "stageId"); bind("cfgAmt", "amount", true); bind("cfgUnit", "unit");
+      bind("cfgFld", "field"); bind("cfgVal", "value"); bind("cfgTask", "title"); bind("cfgAiCh", "channel");
+      document.getElementById("cfgAddAfter").onclick = () => openAddAfterModal(node);
+      document.getElementById("cfgDel").onclick = () => { wf.graph_data.nodes = wf.graph_data.nodes.filter((x) => x.id !== node.id); wf.graph_data.edges = wf.graph_data.edges.filter((x) => x.from !== node.id && x.to !== node.id); selNode = null; renderNodes(); renderEdges(); renderConfig(); refreshVal(); };
+    }
+
+    function openAddAfterModal(from) {
+      openModal({
+        title: "Add next step", width: 480,
+        body: Object.entries(WF_TYPES).map(([k, v]) => `<div style="margin-bottom:14px"><div style="font-size:11px;font-weight:700;color:var(--text-muted);margin-bottom:7px;text-transform:uppercase">${v.label}</div><div class="row">${Object.entries(v.subtypes).map(([sk, sl]) => `<button class="btn sm" data-nt="${k}" data-ns="${sk}">${sl}</button>`).join("")}</div></div>`).join(""),
+        onMount: (m) => {
+          m.querySelectorAll("[data-nt]").forEach((b) => {
+            b.onclick = () => {
+              const nn = { id: uid("n"), type: b.dataset.nt, subtype: b.dataset.ns, x: from.x + 300, y: from.y, config: {} };
+              wf.graph_data.nodes.push(nn);
+              wf.graph_data.edges.push({ id: uid("e"), from: from.id, to: nn.id });
+              selNode = nn.id; closeModal(); renderNodes(); renderEdges(); renderConfig(); refreshVal();
+            };
+          });
+        }
+      });
+    }
+
+    function fitView() {
+      const ns = wf.graph_data.nodes; if (!ns.length) return;
+      const minX = Math.min(...ns.map((n) => n.x)) - 40, minY = Math.min(...ns.map((n) => n.y)) - 40;
+      const maxX = Math.max(...ns.map((n) => n.x)) + 265, maxY = Math.max(...ns.map((n) => n.y)) + 165;
+      const r = canvas.getBoundingClientRect();
+      zoom = Math.max(0.4, Math.min(1, Math.min(r.width / (maxX - minX), r.height / (maxY - minY))));
+      pan.x = -minX * zoom + (r.width - (maxX - minX) * zoom) / 2;
+      pan.y = -minY * zoom + (r.height - (maxY - minY) * zoom) / 2;
+      applyTransform();
+    }
+
+    // Pan & Zoom
+    let panning = false, psx = 0, psy = 0, pox = 0, poy = 0;
+    const onPanDown = (e) => {
+      if (e.target.closest(".wf-node") || e.target.closest(".wf-handle") || e.target.closest("button")) return;
+      panning = true; canvas.classList.add("panning"); psx = e.clientX; psy = e.clientY; pox = pan.x; poy = pan.y;
+      selNode = null; selEdge = null; renderNodes(); renderEdges(); renderConfig();
+    };
+    const onPanMove = (e) => { if (!panning) return; pan.x = pox + (e.clientX - psx); pan.y = poy + (e.clientY - psy); applyTransform(); };
+    const onPanUp = () => { panning = false; canvas.classList.remove("panning"); };
+    const onWheel = (e) => {
+      e.preventDefault();
+      const r = canvas.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+      const oz = zoom; zoom = Math.max(0.3, Math.min(2, zoom * (e.deltaY < 0 ? 1.1 : 0.9)));
+      const k = zoom / oz; pan.x = mx - (mx - pan.x) * k; pan.y = my - (my - pan.y) * k; applyTransform();
+    };
+    canvas.addEventListener("mousedown", onPanDown);
+    window.addEventListener("mousemove", onPanMove);
+    window.addEventListener("mouseup", onPanUp);
+    canvas.addEventListener("wheel", onWheel, { passive: false });
+    cleanup = () => { window.removeEventListener("mousemove", onPanMove); window.removeEventListener("mouseup", onPanUp); canvas.removeEventListener("wheel", onWheel); };
+
+    document.getElementById("backList").onclick = (e) => { e.preventDefault(); editingId = null; render(); };
+    document.getElementById("wfNameInp").oninput = (e) => { wf.name = e.target.value; };
+    document.getElementById("zIn").onclick = () => { zoom = Math.min(2, zoom * 1.15); applyTransform(); };
+    document.getElementById("zOut").onclick = () => { zoom = Math.max(0.3, zoom * 0.87); applyTransform(); };
+    document.getElementById("zFit").onclick = fitView;
+    document.getElementById("btnFit").onclick = fitView;
+    document.getElementById("btnSave").onclick = async () => { await persist(); toast("Workflow saved!"); };
+    document.getElementById("btnToggle").onclick = async () => {
+      if (!wf.active) { const e = validateWf(wf); if (e) return toast("Fix validation first: " + e, "err"); }
+      wf.active = !wf.active; await persist();
+      document.getElementById("wfStatus").className = "badge " + (wf.active ? "b-green" : "b-gray");
+      document.getElementById("wfStatus").textContent = wf.active ? "ACTIVE" : "DRAFT";
+      document.getElementById("btnToggle").innerHTML = `${icon("bolt")} ${wf.active ? "Pause" : "Activate"}`;
+      toast(`Workflow ${wf.active ? "activated" : "paused"}`, "info");
+    };
+    root.querySelectorAll("[data-add-type]").forEach((el) => {
+      el.onclick = () => {
+        const type = el.dataset.addType, sub = Object.keys(WF_TYPES[type].subtypes)[0];
+        const r = canvas.getBoundingClientRect();
+        const nn = { id: uid("n"), type, subtype: sub, x: Math.round((r.width / 2 - pan.x) / zoom - 110), y: Math.round((r.height / 2 - pan.y) / zoom - 50), config: {} };
+        wf.graph_data.nodes.push(nn); selNode = nn.id; renderNodes(); renderEdges(); renderConfig(); refreshVal();
+      };
+    });
+    document.getElementById("btnRun").onclick = () => {
+      const start = wf.graph_data.nodes.find((n) => n.type === "trigger");
+      if (!start) return toast("No trigger node found", "err");
+      const lines = []; let cur = start, guard = 0;
+      lines.push(`<span style="color:#3b82f6">▶ Trigger</span> — ${esc(wfLabel(cur))}: ${wfSummary(cur)}`);
+      while (cur && guard++ < 40) {
+        const next = wf.graph_data.edges.find((e) => e.from === cur.id);
+        if (!next) break;
+        cur = wf.graph_data.nodes.find((n) => n.id === next.to);
+        if (!cur) break;
+        const col = { condition: "#f59e0b", action: "#10b981", delay: "#8b5cf6" }[cur.type] || "#64748b";
+        lines.push(`<span style="color:${col}">▸ ${WF_TYPES[cur.type].label}</span> — ${esc(wfLabel(cur))}: ${wfSummary(cur)}`);
+        if (cur.subtype === "send_whatsapp" || cur.subtype === "send_email") {
+          const t = templates.find((x) => x.id === cur.config?.templateId);
+          if (t) lines.push(`  <span style="color:#94a3b8">… preview: "${esc(NexusTemplates.resolveTemplate(t, NexusTemplates.sampleContext(t, { products, pipelines, leads }))).slice(0, 90)}"</span>`);
+        }
+        if (cur.subtype === "assign_lead") {
+          const rl = rules.find((x) => x.id === cur.config?.ruleId);
+          if (rl) lines.push(`  <span style="color:#94a3b8">… runs rule: "${esc(rl.name)}"</span>`);
+        }
+      }
+      lines.push(`<span style="color:#10b981">✔ Test run complete</span> — ${lines.length} steps traced`);
+      lines.push(`<span style="color:#64748b">Context: product = ${esc(prod?.name || "—")}</span>`);
+      openModal({ title: `Test run — ${wf.name}`, width: 640, body: `<div class="wf-runlog">${lines.join("<br>")}</div>` });
+    };
+
+    applyTransform(); renderNodes(); renderEdges(); renderConfig();
+  }
+
+  load();
 })();
 </script>
 </body>

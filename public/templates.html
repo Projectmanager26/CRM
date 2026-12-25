@@ -2,106 +2,359 @@
 <html lang="en" data-theme="light">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>NexusCRM · Templates & WABA Approval</title>
+<title>NexusCRM · Template Studio</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,600;14..32,700;14..32,800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
 <link rel="stylesheet" href="css/styles.css">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
-<div class="shell">
+<div class="app">
   <aside id="appSidebar"></aside>
   <div class="main">
-    <div id="appTopbar"></div>
-    <div class="page">
-<div class="pg-head">
-  <div><h2>WABA Template Approval &amp; Email Templates</h2><p>Create Meta WABA templates, submit directly to Meta for approval, and sync live approval statuses.</p></div>
-  <div style="display:flex;gap:8px">
-    <button class="btn btn-g btn-sm" id="btnSyncMeta"><i class="fas fa-sync"></i> Sync Status from Meta</button>
+    <header id="appTopbar"></header>
+    <main class="page" id="tplRoot"></main>
   </div>
 </div>
-<div class="grid-2">
-  <div class="card">
-    <div class="card-h"><h3>Submit New Meta WABA Template</h3></div>
-    <form id="wabaTplForm" class="fgrid">
-      <div class="ff"><label>Display Name *</label><input class="inp" id="wtName" required placeholder="Welcome Utility"></div>
-      <div class="ff"><label>Meta Template Slug *</label><input class="inp" id="wtSlug" required placeholder="welcome_utility"></div>
-      <div class="ff"><label>Category</label><select class="sel" id="wtCat"><option value="UTILITY">UTILITY</option><option value="MARKETING">MARKETING</option><option value="AUTHENTICATION">AUTHENTICATION</option></select></div>
-      <div class="ff"><label>Language</label><select class="sel" id="wtLang"><option value="en_US">English (en_US)</option><option value="en">English (en)</option><option value="hi">Hindi (hi)</option><option value="gu">Gujarati (gu)</option></select></div>
-      <div class="ff full"><label>Template Body (use {{1}}, {{2}} for Meta variables) *</label><textarea class="txt" id="wtBody" rows="3" required placeholder="Hi {{1}}, your inquiry for {{2}} has been received!"></textarea></div>
-      <div class="ff full"><button type="submit" class="btn btn-wa"><i class="fab fa-whatsapp"></i> Submit to Meta for Approval</button></div>
-    </form>
-  </div>
-  <div class="card">
-    <div class="card-h"><h3>Create Email Template</h3></div>
-    <form id="mailTplForm" class="fgrid">
-      <div class="ff full"><label>Template Name *</label><input class="inp" id="mtName" required placeholder="Proposal Follow-up"></div>
-      <div class="ff full"><label>Subject *</label><input class="inp" id="mtSubj" required placeholder="Following up on {{product_name}}"></div>
-      <div class="ff full"><label>Body *</label><textarea class="txt" id="mtBody" rows="3" required placeholder="Hi {{customer_name}}, …"></textarea></div>
-      <div class="ff full"><button type="submit" class="btn btn-em"><i class="fas fa-envelope"></i> Save Email Template</button></div>
-    </form>
-  </div>
-</div>
-<div class="card" style="margin-top:16px;padding:0;overflow-x:auto">
-  <table class="tbl"><thead><tr><th>Channel</th><th>Name / Meta Slug</th><th>Category</th><th>Approval Status</th><th>Body</th><th>Action</th></tr></thead><tbody id="tplBody"></tbody></table>
-</div>
-</div>
-  </div>
-</div>
-<script src="js/config.js"></script><script src="js/db.js"></script><script src="js/layout.js"></script>
+<script src="js/config.js"></script>
+<script src="js/db.js"></script>
+<script src="js/engines.js"></script>
+<script src="js/layout.js"></script>
 <script>
-
 (async () => {
-  const { companyId } = await NexusUI.bootPage("templates", "Templates");
+  const { companyId } = await NexusUI.bootPage("templates", "Template Studio");
   if (!companyId) return;
+  const { esc, icon, toast, openModal, emptyState } = NexusUI;
+
+  let products = [], pipelines = [], forms = [], leads = [], templates = [], workflows = [];
+  let filterProd = "all", editingId = new URLSearchParams(location.search).get("id") || null;
+
   async function load() {
-    const tpls = await NexoraDB.fetchTemplates(companyId);
-    const badge = (st) => st === "APPROVED" ? "b-ok" : st === "REJECTED" ? "b-err" : "b-warn";
-    document.getElementById("tplBody").innerHTML = tpls.map((t) => `<tr>
-      <td><span class="tbl-badge ${t.channel === "whatsapp" ? "b-ok" : "b-new"}">${t.channel.toUpperCase()}</span></td>
-      <td><b>${NexusUI.esc(t.name)}</b><div style="font-size:11px;color:var(--muted)">${NexusUI.esc(t.meta_template_name || t.subject || "")}</div></td>
-      <td>${NexusUI.esc(t.meta_category || "Email")}</td>
-      <td><span class="tbl-badge ${badge(t.approval_status)}">${NexusUI.esc(t.approval_status || "APPROVED")}</span></td>
-      <td style="max-width:360px;font-size:12px;color:var(--muted)">${NexusUI.esc(t.body)}</td>
-      <td><button class="btn btn-d btn-sm" data-del="${t.id}" data-slug="${NexusUI.esc(t.meta_template_name || "")}">Delete</button></td>
-    </tr>`).join("") || '<tr><td colspan="6" class="empty">No templates yet.</td></tr>';
-    document.querySelectorAll("[data-del]").forEach((b) => {
-      b.onclick = async () => {
-        if (!confirm("Delete template?")) return;
-        await fetch("/api/waba-templates", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId, id: b.dataset.del, meta_template_name: b.dataset.slug }) }).catch(() => {});
-        await NexoraDB.deleteTemplate(b.dataset.del);
-        NexusUI.toast("Template deleted"); load();
-      };
+    [products, pipelines, forms, leads, templates, workflows] = await Promise.all([
+      NexoraDB.fetchProducts(companyId),
+      NexoraDB.fetchPipelines(companyId),
+      NexoraDB.fetchForms(companyId),
+      NexoraDB.fetchLeads(companyId),
+      NexoraDB.fetchTemplates(companyId),
+      NexoraDB.fetchWorkflows(companyId)
+    ]);
+    render();
+  }
+
+  function sampleCtx(t) {
+    return NexusTemplates.sampleContext(t, { products, pipelines, leads });
+  }
+
+  function render() {
+    const root = document.getElementById("tplRoot");
+    if (editingId) {
+      const tpl = templates.find((x) => x.id === editingId);
+      if (tpl) { renderEditor(root, tpl); return; }
+      editingId = null;
+    }
+    const list = filterProd === "all" ? templates : templates.filter((t) => t.product_id === filterProd);
+    root.innerHTML = `
+      <div class="page-head">
+        <div><h1>Template Studio</h1><p>Named-variable WhatsApp & email templates — media headers, buttons, lists, carousel & live validation.</p></div>
+        <div class="row">
+          <select class="select" style="width:180px" id="fProd">
+            <option value="all" ${filterProd === "all" ? "selected" : ""}>All products</option>
+            ${products.map((p) => `<option value="${p.id}" ${filterProd === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}
+          </select>
+          <button class="btn" id="btnSyncMeta">${icon("refresh")} Sync Meta</button>
+          <button class="btn" id="btnNewWa">${icon("waba")} New WhatsApp</button>
+          <button class="btn primary" id="btnNewMail">${icon("mail")} New Email</button>
+        </div>
+      </div>
+      ${!list.length ? emptyState("No templates yet", "Create a template with named variables to reuse safely across forms and workflows.", "template") : `
+      <div class="grid g3">${list.map((t) => {
+        const p = products.find((x) => x.id === t.product_id);
+        const err = NexusValidators.template(t);
+        const ctx = sampleCtx(t);
+        const prev = t.channel === "whatsapp" ? NexusTemplates.resolveTemplate(t, ctx) : NexusTemplates.resolveSubject(t, ctx);
+        const st = t.approval_status || "DRAFT";
+        return `<div class="card">
+          <div class="card-head"><h3 style="font-size:13px">${esc(t.name)}</h3><span class="badge ${t.channel === "whatsapp" ? "b-green" : "b-blue"}">${t.channel === "whatsapp" ? "WA" : "Email"}</span></div>
+          <div class="card-body">
+            <div class="row" style="gap:5px;margin-bottom:10px">
+              <span class="badge b-blue">${esc(p?.name || "Global")}</span>
+              <span class="badge ${st === "APPROVED" ? "b-green" : st === "PENDING" ? "b-amber" : st === "REJECTED" ? "b-red" : "b-gray"}">${esc(st)}</span>
+              ${err ? `<span class="badge b-red">${icon("warn")} Invalid</span>` : `<span class="badge b-green">Valid</span>`}
+              ${t.buttons?.length ? `<span class="badge b-purple">${t.buttons.length} btn</span>` : ""}
+            </div>
+            <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px;min-height:42px">${esc(prev).slice(0, 125)}${prev.length > 125 ? "…" : ""}</div>
+            <div class="row">
+              <button class="btn sm primary" data-edit="${t.id}">${icon("edit")} Edit</button>
+              <button class="btn sm" data-dup="${t.id}">${icon("copy")}</button>
+              <button class="btn sm icon danger" style="margin-left:auto" data-del="${t.id}">${icon("trash")}</button>
+            </div>
+          </div>
+        </div>`;
+      }).join("")}</div>`}`;
+
+    document.getElementById("fProd").onchange = (e) => { filterProd = e.target.value; render(); };
+    document.getElementById("btnSyncMeta").onclick = async () => {
+      const r = await fetch(`/api/waba-templates?company_id=${encodeURIComponent(companyId)}`);
+      const d = await r.json().catch(() => ({}));
+      toast(d.ok ? `Synced ${d.synced} templates from Meta!` : (d.error || "Meta sync unavailable"), d.ok ? "ok" : "err");
+      load();
+    };
+    document.getElementById("btnNewWa").onclick = () => createTemplate("whatsapp");
+    document.getElementById("btnNewMail").onclick = () => createTemplate("email");
+    root.querySelectorAll("[data-edit]").forEach((b) => { b.onclick = () => { editingId = b.dataset.edit; render(); }; });
+    root.querySelectorAll("[data-dup]").forEach((b) => { b.onclick = () => dupTemplate(b.dataset.dup); });
+    root.querySelectorAll("[data-del]").forEach((b) => { b.onclick = () => delTemplate(b.dataset.del); });
+  }
+
+  async function createTemplate(channel) {
+    const pid = filterProd === "all" ? (products[0]?.id || null) : filterProd;
+    const saved = await NexoraDB.saveTemplate(companyId, channel === "whatsapp" ? {
+      channel: "whatsapp", product_id: pid, name: "new_wa_template", meta_category: "MARKETING", meta_language: "en_US", approval_status: "DRAFT",
+      header: { type: "none", text: "", mediaUrl: "" }, body: "Hi {{customer_name}}, thanks for reaching out about {{product_name}}!", footer: "NexusCRM",
+      buttons: [], list_message: { enabled: false, buttonText: "View options", title: "", description: "", sections: [] }, carousel: { enabled: false, cards: [] },
+      variables: [{ key: "customer_name", source: "contact.name", default: "there" }, { key: "product_name", source: "product.name", default: "our product" }]
+    } : {
+      channel: "email", product_id: pid, name: "New Email Template", approval_status: "DRAFT",
+      subject: "Hello {{customer_name}}", from_name: "NexusCRM Team", preheader: "",
+      body: "Hi {{customer_name}},\n\nThanks for your interest in {{product_name}}!",
+      variables: [{ key: "customer_name", source: "contact.name", default: "there" }, { key: "product_name", source: "product.name", default: "our product" }]
+    });
+    templates = await NexoraDB.fetchTemplates(companyId);
+    editingId = saved.id; render(); toast("Template created", "info");
+  }
+
+  async function dupTemplate(id) {
+    const t = templates.find((x) => x.id === id); if (!t) return;
+    await NexoraDB.saveTemplate(companyId, { ...t, id: null, name: t.name + "_copy", approval_status: "DRAFT" });
+    toast("Template duplicated"); load();
+  }
+
+  async function delTemplate(id) {
+    const used = workflows.filter((w) => (w.graph_data?.nodes || []).some((n) => n.config?.templateId === id));
+    if (used.length) return toast(`Cannot delete: used by workflow "${used.map((w) => w.name).join('", "')}"`, "err");
+    if (!confirm("Delete this template?")) return;
+    const t = templates.find((x) => x.id === id);
+    if (t?.meta_template_name) fetch("/api/waba-templates", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId, id, meta_template_name: t.meta_template_name }) }).catch(() => {});
+    await NexoraDB.deleteTemplate(id);
+    toast("Template deleted", "info"); load();
+  }
+
+  function renderTokensHtml(t) {
+    const toks = NexusTemplates.tokens(t.body);
+    const defined = new Set((t.variables || []).map((v) => v.key).filter(Boolean));
+    if (!toks.length) return `<span style="font-size:12px;color:var(--text-dim)">No {{tokens}} in body yet.</span>`;
+    return toks.map((k) => defined.has(k)
+      ? `<span class="var-chip ok">✓ {{${esc(k)}}}</span>`
+      : `<span class="var-chip err">⚠ {{${esc(k)}}} undefined</span>`).join("");
+  }
+
+  function renderPreviewHtml(t) {
+    const ctx = sampleCtx(t);
+    if (t.channel === "email") {
+      return `<div class="mail-preview">
+        <div class="mh"><div><b>From:</b> ${esc(t.from_name || "NexusCRM")}</div><div><b>Subject:</b> ${esc(NexusTemplates.resolveSubject(t, ctx))}</div>${t.preheader ? `<div style="margin-top:3px">${esc(t.preheader)}</div>` : ""}</div>
+        <div class="mb">${esc(NexusTemplates.resolveTemplate(t, ctx)).replace(/\n/g, "<br>")}</div>
+      </div>`;
+    }
+    const h = t.header || { type: "none" };
+    const hText = NexusTemplates.resolveHeader(t, ctx);
+    const media = h.type === "image" ? `<div class="wa-media">${icon("image")}<span>Image Header</span></div>`
+      : h.type === "video" ? `<div class="wa-media">${icon("video")}<span>Video Header</span></div>`
+      : h.type === "document" ? `<div class="wa-media">${icon("doc")}<span>Document Header</span></div>` : "";
+    const btns = (t.buttons || []).map((b) => `<div class="wa-btn">${b.type === "URL" ? icon("ext") : b.type === "PHONE" ? icon("phone") : b.type === "COPY_CODE" ? icon("code") : ""}${esc(b.text || "Button")}</div>`).join("");
+    const list = t.list_message?.enabled ? `<div class="wa-list"><div class="wa-list-hd">${esc(t.list_message.title || "Choose an option")}</div><div class="wa-list-sec">Options</div><div class="wa-list-row"><div class="rt">Option 1</div><div class="rd">Sample description</div></div><div style="padding:9px;text-align:center;color:#00a5f4;font-size:12px;font-weight:700">${esc(t.list_message.buttonText || "View options")}</div></div>` : "";
+    const car = t.carousel?.enabled ? `<div class="wa-carousel">${[1, 2].map((i) => `<div class="wa-card"><div class="wa-card-media">Card ${i}</div><div class="wa-card-body"><div class="t">Card ${i}</div><div class="d">Swipeable item</div></div></div>`).join("")}</div>` : "";
+    return `<div class="wa-preview"><div class="wa-bubble">${media}<div class="wa-content">${h.type === "text" && hText ? `<div class="hdr">${esc(hText)}</div>` : ""}<div>${esc(NexusTemplates.resolveTemplate(t, ctx)).replace(/\n/g, "<br>")}</div>${t.footer ? `<div class="ftr">${esc(t.footer)}</div>` : ""}</div>${btns ? `<div class="wa-btns">${btns}</div>` : ""}</div>${list}${car}</div>`;
+  }
+
+  function renderResTableHtml(t) {
+    const vars = t.variables || [];
+    if (!vars.length) return `<div class="hint">Add variables to inspect sample resolution.</div>`;
+    const ctx = sampleCtx(t);
+    return `<div class="tbl-wrap"><table style="font-size:12px"><thead><tr><th>Token</th><th>Source</th><th>Resolves to</th></tr></thead><tbody>
+      ${vars.map((v) => `<tr><td style="font-family:ui-monospace,monospace">${v.key ? `{{${esc(v.key)}}}` : "—"}</td><td style="color:var(--text-muted)">${esc(NexusTemplates.sourceLabel(v.source, forms))}</td><td style="font-weight:700;color:var(--success)">${esc(NexusTemplates.resolveVariable(v, ctx))}</td></tr>`).join("")}
+    </tbody></table></div>`;
+  }
+
+  function renderEditor(root, tpl) {
+    tpl.header = tpl.header || { type: "none", text: "", mediaUrl: "" };
+    tpl.buttons = Array.isArray(tpl.buttons) ? tpl.buttons : [];
+    tpl.variables = Array.isArray(tpl.variables) ? tpl.variables : [];
+    tpl.list_message = tpl.list_message || { enabled: false, buttonText: "View options", title: "", description: "" };
+    tpl.carousel = tpl.carousel || { enabled: false, cards: [] };
+
+    const err = NexusValidators.template(tpl);
+    const sources = NexusTemplates.sourceOptions(tpl, { products, pipelines, forms });
+    const groups = {};
+    sources.forEach((s) => { groups[s.group] = groups[s.group] || []; groups[s.group].push(s); });
+    const st = tpl.approval_status || "DRAFT";
+
+    root.innerHTML = `
+      <div class="page-head">
+        <div>
+          <a href="#" id="backList" style="font-size:12px;color:var(--text-muted);text-decoration:none">← Templates</a>
+          <h1 style="margin-top:4px">${esc(tpl.name)}</h1>
+          <div class="row" style="gap:5px;margin-top:4px">
+            <span class="badge ${tpl.channel === "whatsapp" ? "b-green" : "b-blue"}">${tpl.channel === "whatsapp" ? "WhatsApp" : "Email"}</span>
+            <span class="badge b-purple">${esc(products.find((p) => p.id === tpl.product_id)?.name || "Global")}</span>
+            <span class="badge ${st === "APPROVED" ? "b-green" : st === "PENDING" ? "b-amber" : st === "REJECTED" ? "b-red" : "b-gray"}">${esc(st)}</span>
+            <span class="badge ${err ? "b-red" : "b-green"}" id="valBadge">${err ? "Invalid" : "Valid"}</span>
+          </div>
+        </div>
+        <div class="row">
+          <button class="btn" id="btnTestSend">${icon("send")} Test send</button>
+          <button class="btn" id="btnSaveTpl">${icon("check")} Save</button>
+          <button class="btn primary" id="btnSubmitTpl">${icon("check")} ${tpl.channel === "whatsapp" ? "Submit for approval" : "Publish"}</button>
+        </div>
+      </div>
+      <div class="val-banner" id="valBanner" style="display:${err ? "flex" : "none"}">${icon("warn")} <span id="valMsg">${esc(err || "")}</span></div>
+
+      <div class="tpl-edit">
+        <div>
+          <div class="card" style="margin-bottom:16px"><div class="card-head"><h3>Template content</h3></div>
+            <div class="card-body">
+              <div class="grid g2">
+                <label class="field"><span>Template name <span class="req">*</span></span><input class="input" id="tName" value="${esc(tpl.name)}"></label>
+                <label class="field"><span>Product</span><select class="select" id="tProd"><option value="">— Global —</option>${products.map((p) => `<option value="${p.id}" ${tpl.product_id === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>
+              </div>
+              ${tpl.channel === "email" ? `
+                <label class="field"><span>Subject <span class="req">*</span></span><input class="input" id="tSubj" value="${esc(tpl.subject || "")}"></label>
+                <div class="grid g2">
+                  <label class="field"><span>From name</span><input class="input" id="tFrom" value="${esc(tpl.from_name || "")}"></label>
+                  <label class="field"><span>Preheader</span><input class="input" id="tPre" value="${esc(tpl.preheader || "")}"></label>
+                </div>` : `
+                <div class="grid g2">
+                  <label class="field"><span>Category</span><select class="select" id="tCat">${["MARKETING","UTILITY","AUTHENTICATION"].map((c) => `<option ${tpl.meta_category === c ? "selected" : ""}>${c}</option>`).join("")}</select></label>
+                  <label class="field"><span>Language</span><select class="select" id="tLang">${["en_US","en","hi","gu","es_ES"].map((l) => `<option ${tpl.meta_language === l ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+                </div>
+                <label class="field"><span>Header type</span><select class="select" id="tHdrType">${["none","text","image","video","document"].map((h) => `<option ${tpl.header.type === h ? "selected" : ""}>${h}</option>`).join("")}</select></label>
+                ${tpl.header.type === "text" ? `<label class="field"><span>Header text</span><input class="input" id="tHdrText" value="${esc(tpl.header.text || "")}"></label>` : ""}
+                ${["image","video","document"].includes(tpl.header.type) ? `<label class="field"><span>Media URL</span><input class="input" id="tHdrUrl" value="${esc(tpl.header.mediaUrl || "")}" placeholder="https://..."></label>` : ""}`}
+              <label class="field"><span>Body <span class="req">*</span> <span style="font-weight:400;color:var(--text-dim)">— use {{variable_name}} tokens</span></span>
+                <textarea class="textarea" id="tBody" style="min-height:120px;font-family:ui-monospace,monospace;font-size:12.5px">${esc(tpl.body || "")}</textarea></label>
+              ${tpl.channel === "whatsapp" ? `
+                <label class="field"><span>Footer</span><input class="input" id="tFooter" value="${esc(tpl.footer || "")}"></label>
+                <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
+                  <div class="row" style="justify-content:space-between;margin-bottom:8px"><span style="font-size:11.5px;font-weight:700;text-transform:uppercase;color:var(--text-muted)">Interactive buttons</span><button class="btn sm" id="btnAddBtn">${icon("plus")} Add button</button></div>
+                  ${tpl.buttons.map((b, bi) => `<div class="row" style="margin-bottom:8px;flex-wrap:nowrap">
+                    <select class="select" style="width:128px" data-btype="${bi}">${["QUICK_REPLY","URL","PHONE","COPY_CODE"].map((x) => `<option ${b.type === x ? "selected" : ""}>${x}</option>`).join("")}</select>
+                    <input class="input" style="flex:1" placeholder="Text" data-btext="${bi}" value="${esc(b.text || "")}">
+                    ${b.type !== "QUICK_REPLY" ? `<input class="input" style="flex:1" placeholder="${b.type === "URL" ? "https://..." : b.type === "PHONE" ? "+91..." : "CODE"}" data-bval="${bi}" value="${esc(b.value || "")}">` : ""}
+                    <button class="btn icon sm danger" data-bdel="${bi}">${icon("trash")}</button>
+                  </div>`).join("") || '<div class="hint">Max 3 Quick Reply, 2 URL, 1 Phone, 1 Copy Code.</div>'}
+                </div>
+                <div class="toggle-row" style="margin-top:8px"><div><div class="tt">Interactive List Message</div><div class="ts">Add a tappable list menu</div></div><div class="switch ${tpl.list_message.enabled ? "on" : ""}" id="swList"></div></div>
+                ${tpl.list_message.enabled ? `<div class="grid g2" style="margin-top:8px"><label class="field"><span>Button text</span><input class="input" id="tListBtn" value="${esc(tpl.list_message.buttonText || "")}"></label><label class="field"><span>List title</span><input class="input" id="tListTitle" value="${esc(tpl.list_message.title || "")}"></label></div>` : ""}
+                <div class="toggle-row"><div><div class="tt">Carousel Cards</div><div class="ts">Show swipeable product cards</div></div><div class="switch ${tpl.carousel.enabled ? "on" : ""}" id="swCar"></div></div>` : ""}
+              <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
+                <div style="font-size:11.5px;font-weight:700;text-transform:uppercase;color:var(--text-muted);margin-bottom:8px">Variables used in body</div>
+                <div id="tokenBox">${renderTokensHtml(tpl)}</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card"><div class="card-head"><h3>Variable definitions</h3><button class="btn sm primary" id="btnAddVar">${icon("plus")} Add variable</button></div>
+            <div class="card-body">
+              <div class="hint" style="margin:0 0 12px">Map each <code>{{key}}</code> to a Contact, Product, Deal, or specific <b>Form Field</b> (<code>form:formId:fieldId</code>) so templates never conflict across multiple forms.</div>
+              ${tpl.variables.map((v, i) => `<div class="var-row">
+                <input class="input key-input" placeholder="key" data-vkey="${i}" value="${esc(v.key || "")}">
+                <select class="select source-select" data-vsrc="${i}">
+                  <option value="">— source —</option>
+                  ${Object.entries(groups).map(([g, ls]) => `<optgroup label="${esc(g)}">${ls.map((o) => `<option value="${esc(o.value)}" ${v.source === o.value ? "selected" : ""}>${esc(o.label)}</option>`).join("")}</optgroup>`).join("")}
+                </select>
+                <input class="input default-input" placeholder="default" data-vdef="${i}" value="${esc(v.default || "")}">
+                <button class="btn icon sm danger" data-vdel="${i}">${icon("trash")}</button>
+              </div>`).join("") || '<div class="hint">No variables defined yet.</div>'}
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div class="card" style="margin-bottom:16px"><div class="card-head"><h3>Live Preview</h3><span class="sub">Sample data</span></div><div class="card-body" id="previewBox">${renderPreviewHtml(tpl)}</div></div>
+          <div class="card"><div class="card-head"><h3>Variable resolution</h3></div><div class="card-body" id="resBox">${renderResTableHtml(tpl)}</div></div>
+        </div>
+      </div>`;
+
+    const refreshLive = () => {
+      document.getElementById("tokenBox").innerHTML = renderTokensHtml(tpl);
+      document.getElementById("previewBox").innerHTML = renderPreviewHtml(tpl);
+      document.getElementById("resBox").innerHTML = renderResTableHtml(tpl);
+      const e = NexusValidators.template(tpl);
+      document.getElementById("valBadge").className = "badge " + (e ? "b-red" : "b-green");
+      document.getElementById("valBadge").textContent = e ? "Invalid" : "Valid";
+      document.getElementById("valBanner").style.display = e ? "flex" : "none";
+      document.getElementById("valMsg").textContent = e || "";
+    };
+
+    const bind = (id, ev, fn) => { const el = document.getElementById(id); if (el) el[ev] = fn; };
+    bind("backList", "onclick", (e) => { e.preventDefault(); editingId = null; render(); });
+    bind("tName", "oninput", (e) => { tpl.name = e.target.value; refreshLive(); });
+    bind("tProd", "onchange", (e) => { tpl.product_id = e.target.value || null; renderEditor(root, tpl); });
+    bind("tSubj", "oninput", (e) => { tpl.subject = e.target.value; refreshLive(); });
+    bind("tFrom", "oninput", (e) => { tpl.from_name = e.target.value; refreshLive(); });
+    bind("tPre", "oninput", (e) => { tpl.preheader = e.target.value; refreshLive(); });
+    bind("tCat", "onchange", (e) => { tpl.meta_category = e.target.value; });
+    bind("tLang", "onchange", (e) => { tpl.meta_language = e.target.value; });
+    bind("tHdrType", "onchange", (e) => { tpl.header.type = e.target.value; renderEditor(root, tpl); });
+    bind("tHdrText", "oninput", (e) => { tpl.header.text = e.target.value; refreshLive(); });
+    bind("tHdrUrl", "oninput", (e) => { tpl.header.mediaUrl = e.target.value; });
+    bind("tBody", "oninput", (e) => { tpl.body = e.target.value; refreshLive(); });
+    bind("tFooter", "oninput", (e) => { tpl.footer = e.target.value; refreshLive(); });
+    bind("swList", "onclick", () => { tpl.list_message.enabled = !tpl.list_message.enabled; renderEditor(root, tpl); });
+    bind("tListBtn", "oninput", (e) => { tpl.list_message.buttonText = e.target.value; refreshLive(); });
+    bind("tListTitle", "oninput", (e) => { tpl.list_message.title = e.target.value; refreshLive(); });
+    bind("swCar", "onclick", () => { tpl.carousel.enabled = !tpl.carousel.enabled; renderEditor(root, tpl); });
+    bind("btnAddBtn", "onclick", () => { tpl.buttons.push({ type: "QUICK_REPLY", text: "Reply", value: "" }); renderEditor(root, tpl); });
+    bind("btnAddVar", "onclick", () => { tpl.variables.push({ key: "", source: "", default: "" }); renderEditor(root, tpl); });
+
+    root.querySelectorAll("[data-btype]").forEach((el) => { el.onchange = () => { tpl.buttons[+el.dataset.btype].type = el.value; renderEditor(root, tpl); }; });
+    root.querySelectorAll("[data-btext]").forEach((el) => { el.oninput = () => { tpl.buttons[+el.dataset.btext].text = el.value; refreshLive(); }; });
+    root.querySelectorAll("[data-bval]").forEach((el) => { el.oninput = () => { tpl.buttons[+el.dataset.bval].value = el.value; }; });
+    root.querySelectorAll("[data-bdel]").forEach((el) => { el.onclick = () => { tpl.buttons.splice(+el.dataset.bdel, 1); renderEditor(root, tpl); }; });
+    root.querySelectorAll("[data-vkey]").forEach((el) => { el.oninput = () => { tpl.variables[+el.dataset.vkey].key = el.value.trim(); refreshLive(); }; });
+    root.querySelectorAll("[data-vsrc]").forEach((el) => { el.onchange = () => { tpl.variables[+el.dataset.vsrc].source = el.value; refreshLive(); }; });
+    root.querySelectorAll("[data-vdef]").forEach((el) => { el.oninput = () => { tpl.variables[+el.dataset.vdef].default = el.value; refreshLive(); }; });
+    root.querySelectorAll("[data-vdel]").forEach((el) => { el.onclick = () => { tpl.variables.splice(+el.dataset.vdel, 1); renderEditor(root, tpl); }; });
+
+    bind("btnSaveTpl", "onclick", async () => {
+      const e = NexusValidators.template(tpl);
+      if (e) return toast(e, "err");
+      await NexoraDB.saveTemplate(companyId, tpl);
+      toast("Template saved!");
+      templates = await NexoraDB.fetchTemplates(companyId);
+    });
+    bind("btnSubmitTpl", "onclick", async () => {
+      const e = NexusValidators.template(tpl);
+      if (e) return toast(e, "err");
+      if (tpl.channel === "whatsapp") {
+        const slug = String(tpl.meta_template_name || tpl.name).toLowerCase().replace(/[^a-z0-9_]+/g, "_");
+        const r = await fetch("/api/waba-templates", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId, name: tpl.name, meta_template_name: slug, meta_category: tpl.meta_category, meta_language: tpl.meta_language, body: tpl.body }) });
+        const d = await r.json().catch(() => ({}));
+        tpl.approval_status = d.ok ? "PENDING" : "DRAFT";
+        await NexoraDB.saveTemplate(companyId, tpl);
+        toast(d.ok ? "Submitted to Meta for approval!" : (d.error || "Meta credentials missing") + " — saved locally", d.ok ? "ok" : "info");
+      } else {
+        tpl.approval_status = "APPROVED";
+        await NexoraDB.saveTemplate(companyId, tpl);
+        toast("Email template published!");
+      }
+      load();
+    });
+    bind("btnTestSend", "onclick", () => {
+      const ctx = sampleCtx(tpl);
+      const rendered = tpl.channel === "whatsapp" ? NexusTemplates.resolveTemplate(tpl, ctx) : NexusTemplates.resolveSubject(tpl, ctx) + "\n\n" + NexusTemplates.resolveTemplate(tpl, ctx);
+      openModal({
+        title: "Test send — " + tpl.name,
+        width: 520,
+        body: `<div style="background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:14px;font-size:13px;line-height:1.6">
+          <b>To:</b> ${esc(ctx.contact.name)} (${esc(tpl.channel === "whatsapp" ? ctx.contact.phone : ctx.contact.email)})
+          <div style="margin-top:10px;padding:12px;background:var(--surface);border:1px solid var(--border);border-radius:8px;white-space:pre-wrap">${esc(rendered)}</div>
+        </div>`
+      });
     });
   }
 
-  document.getElementById("btnSyncMeta").onclick = async () => {
-    const r = await fetch(`/api/waba-templates?company_id=${encodeURIComponent(companyId)}`);
-    const d = await r.json().catch(() => ({}));
-    NexusUI.toast(d.ok ? `Synced ${d.synced} templates from Meta!` : (d.error || "Sync failed"), d.ok ? "ok" : "err");
-    load();
-  };
-
-  document.getElementById("wabaTplForm").onsubmit = async (e) => {
-    e.preventDefault();
-    const payload = { companyId, name: document.getElementById("wtName").value, meta_template_name: document.getElementById("wtSlug").value, meta_category: document.getElementById("wtCat").value, meta_language: document.getElementById("wtLang").value, body: document.getElementById("wtBody").value };
-    const r = await fetch("/api/waba-templates", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-    const d = await r.json().catch(() => ({}));
-    if (d.ok) { NexusUI.toast("Submitted to Meta for approval!"); e.target.reset(); load(); }
-    else {
-      await NexoraDB.saveTemplate(companyId, { ...payload, channel: "whatsapp", approval_status: "DRAFT" });
-      NexusUI.toast((d.error || "Meta key missing") + " — Saved locally as DRAFT", "err"); e.target.reset(); load();
-    }
-  };
-
-  document.getElementById("mailTplForm").onsubmit = async (e) => {
-    e.preventDefault();
-    await NexoraDB.saveTemplate(companyId, { channel: "email", name: document.getElementById("mtName").value, subject: document.getElementById("mtSubj").value, body: document.getElementById("mtBody").value, approval_status: "APPROVED" });
-    e.target.reset(); NexusUI.toast("Email template saved!"); load();
-  };
   load();
 })();
-
 </script>
 </body>
 </html>
