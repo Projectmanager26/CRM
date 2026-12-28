@@ -3,6 +3,13 @@
   "outputDirectory": "public",
   "cleanUrls": true,
   "trailingSlash": false,
+  "schedules": {
+    "run-due-workflows": {
+      "schedule": "*/15 * * * *",
+      "path": "/api/run-workflows",
+      "requestMethod": "GET"
+    }
+  },
   "headers": [
     {
       "source": "/(.*)",

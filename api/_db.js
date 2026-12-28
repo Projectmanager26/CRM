@@ -293,8 +293,21 @@ async function generateAiReply({ companyId, channel = "whatsapp", lead = {}, inq
   }
 
   const products = await sbGet(`nexora_products?company_id=eq.${encodeURIComponent(companyId)}&order=created_at.desc&limit=50`);
+  const fmtPrice = (p) => {
+    const cur = String(p.currency || "INR").toUpperCase();
+    const sym = cur === "USD" ? "$" : cur === "EUR" ? "€" : cur === "GBP" ? "£" : cur === "AED" ? "AED " : "₹";
+    return `${sym}${Number(p.price || 0).toLocaleString(cur === "INR" ? "en-IN" : "en-US")}`;
+  };
+  let focusProd = products.find((p) => lead?.product_id && p.id === lead.product_id) || null;
+  if (!focusProd && lead?.product_name) {
+    const ln = String(lead.product_name).toLowerCase();
+    focusProd = products.find((p) => String(p.name || "").toLowerCase().includes(ln) || ln.includes(String(p.name || "").toLowerCase())) || null;
+  }
+  const focusBlock = focusProd
+    ? `PRIMARY PRODUCT FOR THIS CUSTOMER:\n- Name: ${focusProd.name}\n- Category: ${focusProd.category || "General"}\n- Price: ${fmtPrice(focusProd)} (${focusProd.currency || "INR"})\n- Full Details: ${focusProd.description || "Ask what specific details they need."}\n`
+    : "";
   const productCatalogText = products.length
-    ? products.map((p, i) => `${i + 1}) ${p.name} (${p.category || "General"}) - ₹${Number(p.price || 0).toLocaleString("en-IN")}${p.description ? ": " + p.description : ""}`).join("\n")
+    ? products.map((p, i) => `${i + 1}) ${p.name} [${p.category || "General"}] — ${fmtPrice(p)}${p.description ? " | Details: " + p.description : ""}`).join("\n")
     : "No products listed yet.";
 
   const memoryBlock = mem && (mem.summary || Object.keys(mem.facts || {}).length)
@@ -302,13 +315,17 @@ async function generateAiReply({ companyId, channel = "whatsapp", lead = {}, inq
     : `Dedicated ${channel.toUpperCase()} Memory: First conversation with this contact.`;
 
   const sys = `You are the AI CRM Assistant for ${s?.ai_business_name || "NexusCRM"}. Channel: ${channel.toUpperCase()}. Tone: ${s?.ai_tone || "Helpful and concise"}.
-${memoryBlock}
-Listed Products & Pricing (ALWAYS reference accurately when asked):
+${focusBlock}${memoryBlock}
+Full Product Catalog & Pricing (ALWAYS quote EXACT figures & descriptions from here):
 ${productCatalogText}
 Additional Knowledge Base: ${s?.ai_knowledge_base || ""}
 Variables: ${JSON.stringify(dynamicVars)}
-Lead: ${lead.name || "Customer"}, Product Interest: ${lead.product_name || "General"}.
-Use this contact's memory to stay consistent, remember prior answers, and never ask again for details already known. Keep WhatsApp replies concise (1-3 sentences, plain text) and directly answer the customer's question.`;
+Lead: ${lead.name || "Customer"}, Product Interest: ${focusProd?.name || lead.product_name || "General"}, Source: ${lead.source || "Direct"}.
+RULES:
+1) Answer questions directly using the exact product details, price, currency, and description above.
+2) Use this contact's memory to stay consistent and never re-ask details already shared.
+3) NEVER claim you already sent photos, PDFs, brochures, attachments, or calendar invites — you can only send text messages. If asked for photos/brochure, politely say the team will share them shortly and provide the key product details right now.
+4) Keep WhatsApp replies natural, clear, and concise (2-4 short sentences, plain text).`;
 
   const usr = [historyText ? `Recent ${channel} chat history (this contact only):\n${historyText}` : "", customerMessage ? `Customer wrote: "${customerMessage}". Reply directly.` : `Write a personalized ${channel} follow-up for ${lead.name || "this lead"}.`].filter(Boolean).join("\n\n");
 

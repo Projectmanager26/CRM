@@ -32,7 +32,7 @@ async function executeDueWorkflows({ runId = null, incomingText = "", formData =
   const nowIso = new Date().toISOString();
   const query = runId
     ? `nexora_workflow_runs?id=eq.${encodeURIComponent(runId)}&limit=1`
-    : `nexora_workflow_runs?status=eq.waiting&next_run_at=lte.${encodeURIComponent(nowIso)}&limit=25`;
+    : `nexora_workflow_runs?status=eq.waiting&next_run_at=lte.${encodeURIComponent(nowIso)}&order=next_run_at.asc&limit=30`;
   const runs = await sbGet(query);
   if (!runs.length) return 0;
 
@@ -40,14 +40,24 @@ async function executeDueWorkflows({ runId = null, incomingText = "", formData =
   for (const run of runs) {
     try {
       const wf = (await sbGet(`nexora_workflows?id=eq.${run.workflow_id}&limit=1`))[0];
-      if (!wf || !wf.active) { await sbPatch(`nexora_workflow_runs?id=eq.${run.id}`, { status: "completed" }); continue; }
+      if (!wf || !wf.active) {
+        await sbPatch(`nexora_workflow_runs?id=eq.${run.id}`, { status: "completed", updated_at: nowIso });
+        continue;
+      }
+
+      // Use per-trigger branch snapshot if stored, fallback to legacy wf.steps
+      const steps = (Array.isArray(run.steps_snapshot) && run.steps_snapshot.length)
+        ? run.steps_snapshot
+        : (Array.isArray(wf.steps) ? wf.steps : []);
+
       const lead = run.lead_id ? ((await sbGet(`nexora_leads?id=eq.${run.lead_id}&limit=1`))[0] || {}) : {};
-      const product = wf.product_id ? ((await sbGet(`nexora_products?id=eq.${wf.product_id}&limit=1`))[0] || {}) : {};
+      const productId = lead?.product_id || wf.product_id || null;
+      const product = productId ? ((await sbGet(`nexora_products?id=eq.${encodeURIComponent(productId)}&limit=1`))[0] || {}) : {};
       const settings = await fetchCompanySettings(run.company_id);
 
       const fallbackVars = {
-        customer_name: lead?.name || "Customer",
-        first_name: (lead?.name || "Customer").split(" ")[0],
+        customer_name: lead?.name || run.lead_name || "Customer",
+        first_name: (lead?.name || run.lead_name || "Customer").split(" ")[0],
         product_name: product?.name || lead?.product_name || "",
         deal_value: String(lead?.deal_value || 0),
         assigned_to: lead?.assigned_name || "Team"
@@ -61,7 +71,6 @@ async function executeDueWorkflows({ runId = null, incomingText = "", formData =
         formData
       };
 
-      const steps = Array.isArray(wf.steps) ? wf.steps : [];
       const logs = Array.isArray(run.logs) ? [...run.logs] : [];
       let idx = Number(run.current_step || 0), newStatus = "completed", nextRunAt = null;
 
@@ -69,7 +78,7 @@ async function executeDueWorkflows({ runId = null, incomingText = "", formData =
         const step = steps[idx];
         if (step.type === "delay") {
           nextRunAt = new Date(Date.now() + addDelayMs(step.delay_value, step.delay_unit)).toISOString();
-          logs.push(`Scheduled delay: ${step.delay_value} ${step.delay_unit}`);
+          logs.push(`Scheduled delay: ${step.delay_value} ${step.delay_unit} (due ${nextRunAt.slice(0, 16).replace("T", " ")} UTC)`);
           idx++; newStatus = "waiting"; break;
         }
         if (step.type === "whatsapp" && lead.phone) {
@@ -77,34 +86,54 @@ async function executeDueWorkflows({ runId = null, incomingText = "", formData =
           const rawBody = tpl?.body || step.message || "";
           const vars = tpl?.variables || [];
           const msg = resolveNamedVars(rawBody, vars, ctx, fallbackVars);
-          const templateObj = (step.meta_template_name || tpl?.meta_template_name)
-            ? { name: step.meta_template_name || tpl.meta_template_name, language: step.meta_language || tpl?.meta_language || "en_US", params: [lead.name || "Customer"] }
+          const metaName = step.meta_template_name || tpl?.meta_template_name || null;
+          const templateObj = metaName
+            ? { name: metaName, language: step.meta_language || tpl?.meta_language || "en_US", params: [lead.name || "Customer"] }
             : null;
           const out = await sendWhatsAppMessage({ companyId: run.company_id, to: lead.phone, message: msg, template: templateObj });
-          await sbPost("nexora_messages", { company_id: run.company_id, lead_id: lead.id || null, channel: "whatsapp", channel_label: "Meta WABA", direction: "outbound", recipient: lead.phone, body: templateObj ? `[Template: ${templateObj.name}] ${msg}` : msg, status: out.ok ? "sent" : "failed", external_id: out.messageId || "" });
-          logs.push(out.ok ? "Sent WABA message" : `WABA error: ${out.error}`);
+          await sbPost("nexora_messages", {
+            company_id: run.company_id, lead_id: lead.id || null, channel: "whatsapp", channel_label: "Meta WABA",
+            direction: "outbound", recipient: lead.phone, body: templateObj ? `[Template: ${templateObj.name}] ${msg}` : msg,
+            status: out.ok ? "sent" : "failed", external_id: out.messageId || ""
+          });
+          logs.push(out.ok ? `Sent WABA message${metaName ? ` (${metaName})` : ""}` : `WABA error: ${out.error}`);
         } else if (step.type === "email" && lead.email) {
           const tpl = step.template_id ? (await sbGet(`nexora_templates?id=eq.${encodeURIComponent(step.template_id)}&limit=1`))[0] : null;
           const vars = tpl?.variables || [];
           const subj = resolveNamedVars(tpl?.subject || step.subject || "Follow-up", vars, ctx, fallbackVars);
           const msg = resolveNamedVars(tpl?.body || step.message || "", vars, ctx, fallbackVars);
           const out = await sendEmailMessage({ companyId: run.company_id, to: lead.email, subject: subj, body: msg });
-          await sbPost("nexora_messages", { company_id: run.company_id, lead_id: lead.id || null, channel: "email", channel_label: "Email", direction: "outbound", recipient: lead.email, subject: subj, body: msg, status: out.ok ? "sent" : "failed" });
+          await sbPost("nexora_messages", {
+            company_id: run.company_id, lead_id: lead.id || null, channel: "email", channel_label: "Email",
+            direction: "outbound", recipient: lead.email, subject: subj, body: msg, status: out.ok ? "sent" : "failed"
+          });
           logs.push(out.ok ? `Sent Email to ${lead.email}` : `Email error: ${out.error}`);
         } else if (step.type === "ai_reply" && lead.id) {
           const chType = step.channel || "whatsapp";
           if (lead.ai_mode !== "human") {
-            const ai = await generateAiReply({ companyId: run.company_id, channel: chType, lead, customerMessage: incomingText });
+            const ai = await generateAiReply({
+              companyId: run.company_id, channel: chType, lead,
+              contactPhone: lead.phone || "", customerMessage: incomingText, saveMemory: true
+            });
             if (ai.ok && ai.reply) {
               const out = chType === "email" && lead.email
                 ? await sendEmailMessage({ companyId: run.company_id, to: lead.email, subject: `Re: ${lead.name}`, body: ai.reply })
                 : await sendWhatsAppMessage({ companyId: run.company_id, to: lead.phone, message: ai.reply });
-              await sbPost("nexora_messages", { company_id: run.company_id, lead_id: lead.id, channel: chType, direction: "outbound", recipient: chType === "email" ? lead.email : lead.phone, body: ai.reply, status: out.ok ? "sent" : "failed", is_ai: true });
-              logs.push(`AI Reply (${chType}) ${out.ok ? "sent" : "logged"}`);
+              await sbPost("nexora_messages", {
+                company_id: run.company_id, lead_id: lead.id, channel: chType, direction: "outbound",
+                recipient: chType === "email" ? lead.email : lead.phone, body: ai.reply,
+                status: out.ok ? "sent" : "failed", is_ai: true
+              });
+              logs.push(`AI Reply (${chType}) ${out.ok ? "sent" : "failed: " + (out.error || "")}`);
+            } else {
+              logs.push(`AI Reply error: ${ai.error || "empty"}`);
             }
+          } else {
+            logs.push("Skipped AI Reply (lead is in human mode)");
           }
         } else if (step.type === "move_stage" && (step.stage_id || step.target_stage_id) && lead.id) {
-          await sbPatch(`nexora_leads?id=eq.${lead.id}`, { stage_id: step.stage_id || step.target_stage_id });
+          const sid = step.stage_id || step.target_stage_id;
+          await sbPatch(`nexora_leads?id=eq.${lead.id}`, { stage_id: sid });
           logs.push("Moved deal stage");
         } else if (step.type === "assign_lead" && step.rule_id && lead.id) {
           const rule = (await sbGet(`nexora_assignment_rules?id=eq.${encodeURIComponent(step.rule_id)}&limit=1`))[0];
@@ -135,16 +164,32 @@ async function executeDueWorkflows({ runId = null, incomingText = "", formData =
         }
         idx++;
       }
-      await sbPatch(`nexora_workflow_runs?id=eq.${run.id}`, { current_step: idx, status: newStatus, next_run_at: nextRunAt, logs });
+
+      if (idx >= steps.length && newStatus === "completed") {
+        logs.push("Completed all steps");
+      }
+
+      await sbPatch(`nexora_workflow_runs?id=eq.${run.id}`, {
+        current_step: idx, status: newStatus, next_run_at: nextRunAt, logs, updated_at: new Date().toISOString()
+      });
       processed++;
-    } catch (e) { console.error("Workflow run error:", e); }
+    } catch (e) {
+      console.error("Workflow run error:", e);
+      await sbPatch(`nexora_workflow_runs?id=eq.${run.id}`, {
+        status: "failed", logs: [...(Array.isArray(run.logs) ? run.logs : []), `Error: ${e.message}`], updated_at: new Date().toISOString()
+      }).catch(() => {});
+    }
   }
   return processed;
 }
 
 async function handler(req, res) {
-  try { return res.status(200).json({ ok: true, processed: await executeDueWorkflows() }); }
-  catch (err) { return res.status(500).json({ ok: false, error: err.message }); }
+  try {
+    const processed = await executeDueWorkflows({ runId: req.query?.run_id || req.body?.runId || null });
+    return res.status(200).json({ ok: true, processed });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
 }
 handler.executeDueWorkflows = executeDueWorkflows;
 module.exports = handler;

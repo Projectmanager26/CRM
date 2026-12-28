@@ -260,9 +260,18 @@ window.NexusSources = (function () {
       source = sources.find((s) => s.id === form.source_id) || getUnknown(sources);
       method = 'locked';
     } else if (utmSource) {
-      const r = resolveSource(utmSource, sources, form?.fallback_source_id || null);
-      source = r.source;
-      method = r.resolved ? `utm:${r.method}` : 'fallback';
+      // First prefer the sources explicitly attached to this form (multi-source form support)
+      const attachedIds = Array.isArray(form?.source_ids) ? form.source_ids : [];
+      const attached = attachedIds.length ? sources.filter((s) => attachedIds.includes(s.id)) : [];
+      if (attached.length) {
+        const ra = resolveSource(utmSource, attached, null);
+        if (ra.resolved) { source = ra.source; method = `attached:${ra.method}`; }
+      }
+      if (!source) {
+        const r = resolveSource(utmSource, sources, form?.fallback_source_id || null);
+        source = r.source;
+        method = r.resolved ? `utm:${r.method}` : 'fallback';
+      }
     } else {
       source = (form?.fallback_source_id && sources.find((s) => s.id === form.fallback_source_id))
         || (form?.source_id && sources.find((s) => s.id === form.source_id))

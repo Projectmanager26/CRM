@@ -120,7 +120,7 @@
       return toast("The Unknown source is protected and cannot be deleted.", "err");
     }
     const dealCnt = leads.filter((l) => l.source_id === s.id).length;
-    const formCnt = forms.filter((f) => f.source_id === s.id || f.fallback_source_id === s.id).length;
+    const formCnt = forms.filter((f) => f.source_id === s.id || f.fallback_source_id === s.id || (Array.isArray(f.source_ids) && f.source_ids.includes(s.id))).length;
     const campCnt = campaigns.filter((c) => Array.isArray(c.source_ids) && c.source_ids.includes(s.id)).length;
     if (dealCnt || formCnt || campCnt) {
       return toast(`Cannot delete "${s.name}": used by ${dealCnt} deal(s), ${formCnt} form(s), ${campCnt} campaign(s). Deactivate it instead.`, "err");

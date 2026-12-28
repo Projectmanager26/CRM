@@ -92,17 +92,15 @@
     return "When a new lead is created";
   }
 
-  // Compile graph into linear steps array so api/run-workflows.js can execute real automations
-  function compileWorkflow(w) {
-    const nodes = w.graph_data?.nodes || [], edges = w.graph_data?.edges || [];
-    const trig = nodes.find((n) => n.type === "trigger");
+  // Compile ALL trigger nodes on the canvas into independent trigger branches (multi-trigger + multi-step follow-ups)
+  function compileBranch(startNode, nodes, edges) {
     const steps = [];
-    let cur = trig, guard = 0;
+    let cur = startNode, guard = 0;
     while (cur && guard++ < 40) {
       const edge = edges.find((e) => e.from === cur.id);
       if (!edge) break;
       cur = nodes.find((n) => n.id === edge.to);
-      if (!cur) break;
+      if (!cur || cur.type === "trigger") break;
       const c = cur.config || {};
       if (cur.subtype === "send_whatsapp") {
         const t = templates.find((x) => x.id === c.templateId);
@@ -122,13 +120,25 @@
         steps.push({ type: "condition", field: c.field || "source_id", value: c.value || "", stop_on_false: true });
       }
     }
-    const trigStage = trig?.config?.stageName || "";
+    return steps;
+  }
+
+  function compileWorkflow(w) {
+    const nodes = w.graph_data?.nodes || [], edges = w.graph_data?.edges || [];
+    const trigNodes = nodes.filter((n) => n.type === "trigger");
+    const triggers = trigNodes.map((tn) => ({
+      nodeId: tn.id,
+      type: tn.subtype || "new_lead",
+      config: { ...(tn.config || {}), stage_name: tn.config?.stageName || "" },
+      steps: compileBranch(tn, nodes, edges)
+    }));
+    const first = triggers[0] || { type: "new_lead", config: {}, steps: [] };
     const prodPipe = pipelines.find((p) => p.product_id === w.product_id);
     return {
-      trigger_type: trig?.subtype || "new_lead",
+      trigger_type: first.type,
       pipeline_id: prodPipe?.id || w.pipeline_id || null,
-      trigger_config: { ...(trig?.config || {}), product_id: w.product_id, stage_name: trigStage },
-      steps
+      trigger_config: { ...first.config, product_id: w.product_id, triggers },
+      steps: first.steps
     };
   }
 
@@ -156,6 +166,8 @@
             <option value="all" ${filterProd === "all" ? "selected" : ""}>All products</option>
             ${products.map((p) => `<option value="${p.id}" ${filterProd === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}
           </select>
+          <button class="btn" id="btnRunDue">${icon("refresh")} Run Due Jobs</button>
+          <button class="btn" id="btnLogs">${icon("clock")} Execution Logs</button>
           <button class="btn primary" id="btnNewWf">${icon("plus")} New workflow</button>
         </div>
       </div>
@@ -182,6 +194,32 @@
       }).join("")}</div>`}`;
 
     document.getElementById("fProd").onchange = (e) => { filterProd = e.target.value; render(); };
+    document.getElementById("btnRunDue").onclick = async () => {
+      const r = await fetch("/api/run-workflows", { method: "POST" });
+      const d = await r.json().catch(() => ({}));
+      toast(d.ok ? `Executed ${d.processed || 0} due workflow run(s)!` : (d.error || "Run failed"), d.ok ? "ok" : "err");
+    };
+    document.getElementById("btnLogs").onclick = async () => {
+      const runs = await NexoraDB.fetchWorkflowRuns(companyId);
+      openModal({
+        title: `Workflow Execution Logs (${runs.length})`, width: 760,
+        body: `<div class="tbl-wrap" style="max-height:420px;overflow:auto"><table><thead><tr><th>Workflow</th><th>Lead</th><th>Status</th><th>Step</th><th>Logs</th></tr></thead><tbody>
+          ${runs.map((r) => `<tr><td><b>${esc(r.workflow_name || "—")}</b></td><td>${esc(r.lead_name || "—")}</td>
+            <td><span class="badge ${r.status === "completed" ? "b-green" : r.status === "failed" ? "b-red" : "b-amber"}">${esc(r.status)}</span></td>
+            <td class="tnum">${r.current_step || 0}</td>
+            <td style="font-size:11.5px;color:var(--text-muted)">${(Array.isArray(r.logs) ? r.logs : []).map((l) => esc(l)).join("<br>")}</td></tr>`).join("") || '<tr><td colspan="5"><div class="empty">No workflow runs yet.</div></td></tr>'}
+        </tbody></table></div>`,
+        footer: `<button class="btn" onclick="closeModal()">Close</button><button class="btn primary" id="btnFlushNow">${icon("play")} Run Due Jobs Now</button>`,
+        onMount: (m) => {
+          m.querySelector("#btnFlushNow").onclick = async () => {
+            const r = await fetch("/api/run-workflows", { method: "POST" });
+            const d = await r.json().catch(() => ({}));
+            toast(d.ok ? `Processed ${d.processed || 0} due run(s)!` : (d.error || "Failed"), d.ok ? "ok" : "err");
+            closeModal();
+          };
+        }
+      });
+    };
     document.getElementById("btnNewWf").onclick = async () => {
       const pid = filterProd === "all" ? products[0].id : filterProd;
       const saved = await NexoraDB.saveWorkflow(companyId, {
@@ -508,29 +546,33 @@
       };
     });
     document.getElementById("btnRun").onclick = () => {
-      const start = wf.graph_data.nodes.find((n) => n.type === "trigger");
-      if (!start) return toast("No trigger node found", "err");
-      const lines = []; let cur = start, guard = 0;
-      lines.push(`<span style="color:#3b82f6">▶ Trigger</span> — ${esc(wfLabel(cur))}: ${wfSummary(cur)}`);
-      while (cur && guard++ < 40) {
-        const next = wf.graph_data.edges.find((e) => e.from === cur.id);
-        if (!next) break;
-        cur = wf.graph_data.nodes.find((n) => n.id === next.to);
-        if (!cur) break;
-        const col = { condition: "#f59e0b", action: "#10b981", delay: "#8b5cf6" }[cur.type] || "#64748b";
-        lines.push(`<span style="color:${col}">▸ ${WF_TYPES[cur.type].label}</span> — ${esc(wfLabel(cur))}: ${wfSummary(cur)}`);
-        if (cur.subtype === "send_whatsapp" || cur.subtype === "send_email") {
-          const t = templates.find((x) => x.id === cur.config?.templateId);
-          if (t) lines.push(`  <span style="color:#94a3b8">… preview: "${esc(NexusTemplates.resolveTemplate(t, NexusTemplates.sampleContext(t, { products, pipelines, leads }))).slice(0, 90)}"</span>`);
+      const starts = wf.graph_data.nodes.filter((n) => n.type === "trigger");
+      if (!starts.length) return toast("No trigger node found", "err");
+      const lines = [];
+      starts.forEach((start, si) => {
+        lines.push(`<span style="color:#3b82f6;font-weight:700">▶ Trigger ${si + 1}</span> — ${esc(wfLabel(start))}: ${wfSummary(start)}`);
+        let cur = start, guard = 0;
+        while (cur && guard++ < 40) {
+          const next = wf.graph_data.edges.find((e) => e.from === cur.id);
+          if (!next) break;
+          cur = wf.graph_data.nodes.find((n) => n.id === next.to);
+          if (!cur || cur.type === "trigger") break;
+          const col = { condition: "#f59e0b", action: "#10b981", delay: "#8b5cf6" }[cur.type] || "#64748b";
+          lines.push(`  <span style="color:${col}">▸ ${WF_TYPES[cur.type].label}</span> — ${esc(wfLabel(cur))}: ${wfSummary(cur)}`);
+          if (cur.subtype === "send_whatsapp" || cur.subtype === "send_email") {
+            const t = templates.find((x) => x.id === cur.config?.templateId);
+            if (t) lines.push(`    <span style="color:#94a3b8">… preview: "${esc(NexusTemplates.resolveTemplate(t, NexusTemplates.sampleContext(t, { products, pipelines, leads }))).slice(0, 90)}"</span>`);
+          }
+          if (cur.subtype === "assign_lead") {
+            const rl = rules.find((x) => x.id === cur.config?.ruleId);
+            if (rl) lines.push(`    <span style="color:#94a3b8">… runs rule: "${esc(rl.name)}"</span>`);
+          }
         }
-        if (cur.subtype === "assign_lead") {
-          const rl = rules.find((x) => x.id === cur.config?.ruleId);
-          if (rl) lines.push(`  <span style="color:#94a3b8">… runs rule: "${esc(rl.name)}"</span>`);
-        }
-      }
-      lines.push(`<span style="color:#10b981">✔ Test run complete</span> — ${lines.length} steps traced`);
+        lines.push("");
+      });
+      lines.push(`<span style="color:#10b981">✔ Test run complete</span> — ${starts.length} trigger branch(es) verified`);
       lines.push(`<span style="color:#64748b">Context: product = ${esc(prod?.name || "—")}</span>`);
-      openModal({ title: `Test run — ${wf.name}`, width: 640, body: `<div class="wf-runlog">${lines.join("<br>")}</div>` });
+      openModal({ title: `Test run — ${wf.name}`, width: 660, body: `<div class="wf-runlog">${lines.join("<br>")}</div>` });
     };
 
     applyTransform(); renderNodes(); renderEdges(); renderConfig();

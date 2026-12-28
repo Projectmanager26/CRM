@@ -132,22 +132,32 @@
               </div>
               <label class="check" style="margin:0"><input type="checkbox" id="sProgress"> Show step progress bar on multi-step forms</label>
               <hr style="border:none;border-top:1px solid var(--border);margin:4px 0">
-              <div style="font-size:11px;font-weight:800;text-transform:uppercase;color:var(--primary)">Lead source attribution</div>
+              <div style="font-size:11px;font-weight:800;text-transform:uppercase;color:var(--primary)">Multi-Platform Source Attribution</div>
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-                <div><label class="lbl">Attribution Mode</label><select class="inp" id="sSrcMode"><option value="auto">Auto-detect from URL (UTM)</option><option value="locked">Locked to one source</option></select></div>
+                <div><label class="lbl">Attribution Mode</label><select class="inp" id="sSrcMode"><option value="auto">Multi-Platform / Auto-detect UTM</option><option value="locked">Locked to single source</option></select></div>
                 <div><label class="lbl" id="sSrcLbl">Locked Source</label><select class="inp" id="sSrcId"></select></div>
+              </div>
+              <div id="sMultiSrcWrap">
+                <label class="lbl">Attach Multiple Sources / Platforms to This Form</label>
+                <div id="sMultiSrcChecks" style="display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:10px;background:var(--surface-2);border:1px solid var(--border);border-radius:8px;max-height:160px;overflow-y:auto"></div>
+                <div class="hint">Check every platform where you will embed/share this single form (e.g. Google Ads, Meta Ads). Each platform gets its own tracked link & embed code on the right.</div>
               </div>
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
                 <div><label class="lbl">Fallback Source (if no UTM match)</label><select class="inp" id="sFbSrcId"></select></div>
-                <div><label class="lbl">Campaign (optional)</label><select class="inp" id="sCampId"></select></div>
+                <div><label class="lbl">Default Campaign (optional)</label><select class="inp" id="sCampId"></select></div>
               </div>
-              <div class="hint">When submitted, leads are created with the resolved source & campaign, auto-assigned by your Lead Assignment rules, and trigger matching Workflows.</div>
+              <div class="hint">When submitted, leads land in the target pipeline/stage with the exact platform source & campaign, run Lead Assignment rules, and trigger matching Workflows.</div>
             </div>
           </div>
-          <div class="card" style="align-content:start"><div class="card-head"><h3>Shareable Link & Embed Code</h3></div>
+          <div class="card" style="align-content:start"><div class="card-head"><h3>Shareable Links & Per-Platform Embed Codes</h3></div>
             <div class="card-body" style="display:grid;gap:12px">
-              <div><label class="lbl">Direct Public URL</label><div style="display:flex;gap:6px"><input class="inp" id="sUrl" readonly><button class="btn btn-p btn-sm" id="btnCopyUrl">Copy</button></div></div>
-              <div><label class="lbl">Website Iframe Embed</label><div class="embed-box" id="sEmbed"></div><button class="btn btn-g btn-sm" id="btnCopyEmbed" style="margin-top:6px"><i class="fas fa-copy"></i> Copy Embed</button></div>
+              <div><label class="lbl">Base Public URL (uses Fallback Source)</label><div style="display:flex;gap:6px"><input class="inp" id="sUrl" readonly><button class="btn btn-p btn-sm" id="btnCopyUrl">Copy</button></div></div>
+              <div><label class="lbl">Base Website Iframe Embed</label><div class="embed-box" id="sEmbed"></div><button class="btn btn-g btn-sm" id="btnCopyEmbed" style="margin-top:6px"><i class="fas fa-copy"></i> Copy Embed</button></div>
+              <hr style="border:none;border-top:1px solid var(--border);margin:2px 0">
+              <div>
+                <label class="lbl">Per-Source Tracked Links & Embeds</label>
+                <div id="platformLinksBox" style="display:grid;gap:8px"></div>
+              </div>
             </div>
           </div>
         </div>
@@ -462,33 +472,83 @@
       ? `<iframe src="${url}" style="width:100%;min-height:600px;border:0;border-radius:14px"></iframe>`
       : "Save form first to generate embed code.";
 
-    // Source Attribution bindings
+    // Source Attribution bindings (Multi-source single form support)
+    if (!Array.isArray(curForm.source_ids)) curForm.source_ids = curForm.source_id ? [curForm.source_id] : [];
     const activeSrcs = sources.filter((s) => s.active !== false);
     const srcModeSel = document.getElementById("sSrcMode");
     const srcSel = document.getElementById("sSrcId");
     const fbSel = document.getElementById("sFbSrcId");
     const campSel = document.getElementById("sCampId");
+    const multiWrap = document.getElementById("sMultiSrcWrap");
+    const multiBox = document.getElementById("sMultiSrcChecks");
+    const linksBox = document.getElementById("platformLinksBox");
+
     srcModeSel.value = curForm.source_mode || "auto";
     srcSel.innerHTML = `<option value="">— Select source —</option>` + activeSrcs.map((s) => `<option value="${s.id}" ${curForm.source_id === s.id ? "selected" : ""}>${esc(s.name)}</option>`).join("");
     fbSel.innerHTML = sources.map((s) => `<option value="${s.id}" ${curForm.fallback_source_id === s.id ? "selected" : ""}>${esc(s.name)}</option>`).join("");
     campSel.innerHTML = `<option value="">— None —</option>` + campaigns.map((c) => `<option value="${c.id}" ${curForm.campaign_id === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("");
+
+    const renderPlatformLinks = () => {
+      if (!curForm.id) {
+        linksBox.innerHTML = `<div class="hint">Save the form first to generate per-platform URLs & iframe embed codes.</div>`;
+        return;
+      }
+      const attached = sources.filter((s) => (curForm.source_ids || []).includes(s.id));
+      if (!attached.length) {
+        linksBox.innerHTML = `<div class="hint">Check one or more sources on the left (e.g. Google Ads, Meta Ads) to generate tracked links for each platform.</div>`;
+        return;
+      }
+      const campObj = campaigns.find((c) => c.id === curForm.campaign_id);
+      const campParam = campObj?.utm_campaign ? `&utm_campaign=${encodeURIComponent(campObj.utm_campaign)}` : "";
+      linksBox.innerHTML = attached.map((s) => {
+        const utm = s.utm_value || s.name.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+        const pUrl = `${location.origin}/form?id=${curForm.id}&utm_source=${encodeURIComponent(utm)}${campParam}`;
+        const pEmbed = `<iframe src="${pUrl}" style="width:100%;min-height:600px;border:0;border-radius:14px"></iframe>`;
+        return `<div style="padding:10px;border:1px solid var(--border);border-radius:10px;background:var(--surface-2)">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;flex-wrap:wrap">
+            ${NexusSources.badgeHtml(s)}
+            <div style="display:flex;gap:5px">
+              <button type="button" class="btn btn-p btn-sm" data-cp-url="${esc(pUrl)}"><i class="fas fa-link"></i> Copy Link</button>
+              <button type="button" class="btn btn-g btn-sm" data-cp-emb="${esc(pEmbed)}"><i class="fas fa-code"></i> Copy Embed</button>
+            </div>
+          </div>
+          <input class="inp" readonly value="${esc(pUrl)}" style="font-size:11.5px;font-family:monospace">
+        </div>`;
+      }).join("");
+      linksBox.querySelectorAll("[data-cp-url]").forEach((b) => { b.onclick = () => { navigator.clipboard?.writeText(b.dataset.cpUrl); toast("Platform URL copied!"); }; });
+      linksBox.querySelectorAll("[data-cp-emb]").forEach((b) => { b.onclick = () => { navigator.clipboard?.writeText(b.dataset.cpEmb); toast("Platform embed code copied!"); }; });
+    };
+
+    multiBox.innerHTML = activeSrcs.filter((s) => !s.is_system).map((s) => `
+      <label class="check" style="margin:0"><input type="checkbox" class="s-multi-chk" value="${s.id}" ${(curForm.source_ids || []).includes(s.id) ? "checked" : ""}> ${NexusSources.badgeHtml(s)}</label>`).join("") || `<div class="hint">Add sources in Workspace → Sources.</div>`;
+    multiBox.querySelectorAll(".s-multi-chk").forEach((chk) => {
+      chk.onchange = () => {
+        curForm.source_ids = [...multiBox.querySelectorAll(".s-multi-chk:checked")].map((el) => el.value);
+        renderPlatformLinks();
+      };
+    });
+
     const syncMode = () => {
       const locked = srcModeSel.value === "locked";
       srcSel.disabled = !locked;
-      document.getElementById("sSrcLbl").textContent = locked ? "Locked Source (every submission gets this)" : "Locked Source (auto-detect mode active)";
+      multiWrap.style.opacity = locked ? ".5" : "1";
+      multiWrap.style.pointerEvents = locked ? "none" : "auto";
+      document.getElementById("sSrcLbl").textContent = locked ? "Locked Source (every submission gets this)" : "Locked Source (multi-platform mode active)";
+      renderPlatformLinks();
     };
     syncMode();
     srcModeSel.onchange = () => { curForm.source_mode = srcModeSel.value; syncMode(); };
     srcSel.onchange = () => { curForm.source_id = srcSel.value || null; };
     fbSel.onchange = () => { curForm.fallback_source_id = fbSel.value || null; };
-    campSel.onchange = () => { curForm.campaign_id = campSel.value || null; };
+    campSel.onchange = () => { curForm.campaign_id = campSel.value || null; renderPlatformLinks(); };
   }
 
   function renderPreview() {
     const box = document.getElementById("livePreviewBox");
     box.innerHTML = `
       <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:16px">
-        <div style="font-size:11px;font-weight:800;text-transform:uppercase;color:var(--primary);margin-bottom:8px">Simulate URL parameters</div>
+        <div style="font-size:11px;font-weight:800;text-transform:uppercase;color:var(--primary);margin-bottom:8px">Simulate URL parameters (Multi-Platform Test)</div>
+        ${(curForm.source_ids || []).length ? `<div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:8px">${sources.filter((s) => curForm.source_ids.includes(s.id)).map((s) => `<button type="button" class="btn btn-g btn-sm" data-sim-utm="${esc(s.utm_value || s.name.toLowerCase().replace(/\s+/g, "_"))}">Test as ${esc(s.name)}</button>`).join("")}</div>` : ""}
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
           <input class="inp" id="simUtmSrc" placeholder="utm_source (e.g. google_ads)">
           <input class="inp" id="simUtmCamp" placeholder="utm_campaign (e.g. q4_launch)">
@@ -527,6 +587,7 @@
     };
     document.getElementById("simUtmSrc").oninput = updateSim;
     document.getElementById("simUtmCamp").oninput = updateSim;
+    box.querySelectorAll("[data-sim-utm]").forEach((b) => { b.onclick = () => { document.getElementById("simUtmSrc").value = b.dataset.simUtm; updateSim(); }; });
     updateSim();
 
     document.getElementById("pvRealForm").onsubmit = async (e) => {
@@ -620,6 +681,7 @@
         name: curForm.name, description: curForm.description, status: curForm.status,
         fields: getAllFields(), settings: curForm.settings,
         source_mode: curForm.source_mode || "auto", source_id: curForm.source_id || null,
+        source_ids: Array.isArray(curForm.source_ids) ? curForm.source_ids : [],
         fallback_source_id: curForm.fallback_source_id || null, campaign_id: curForm.campaign_id || null
       });
       if (saved) curForm.id = saved.id;

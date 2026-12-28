@@ -246,6 +246,7 @@ window.NexoraDB = (function () {
     (out.forms || []).forEach((f) => {
       if (!f.source_mode) f.source_mode = "auto";
       if (f.source_id === undefined) f.source_id = null;
+      if (!Array.isArray(f.source_ids)) f.source_ids = f.source_id ? [f.source_id] : [];
       if (f.fallback_source_id === undefined) f.fallback_source_id = out.sources.find((x) => x.company_id === f.company_id && x.is_system)?.id || null;
       if (f.campaign_id === undefined) f.campaign_id = null;
     });
@@ -385,6 +386,7 @@ window.NexoraDB = (function () {
       stage_id: p.stage_id || null, name: p.name.trim(), description: (p.description || "").trim(),
       fields: Array.isArray(p.fields) ? p.fields : [], status: p.status || "draft", settings: p.settings || {},
       source_mode: p.source_mode || "auto", source_id: p.source_id || null,
+      source_ids: Array.isArray(p.source_ids) ? p.source_ids : (p.source_id ? [p.source_id] : []),
       fallback_source_id: p.fallback_source_id || null, campaign_id: p.campaign_id || null
     };
     if (mode === "supabase") {
