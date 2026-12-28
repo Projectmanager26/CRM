@@ -213,9 +213,60 @@
     const hrs = lastIn ? (Date.now() - new Date(lastIn).getTime()) / 3600000 : 999;
     const winOpen = hrs < 24;
     let act = `<span class="badge ${winOpen ? "b-green" : "b-amber"}">${winOpen ? `24h Open (${Math.max(1, Math.floor(24 - hrs))}h)` : "24h Closed · Template"}</span>`;
+    act += `<button class="btn sm" id="btnMem" title="Isolated WhatsApp AI Memory">${icon("brain")} AI Memory</button>`;
     if (chatMode === "inqs") act += `<button class="btn sm primary" id="btnConv">+ Convert</button><button class="btn sm danger-soft" id="btnDis">Dismiss</button>`;
     act += `<button class="btn sm" id="btnHide">Hide</button><button class="btn sm danger-soft" id="btnBlk">Block</button>`;
     document.getElementById("cActions").innerHTML = act;
+
+    document.getElementById("btnMem").onclick = async () => {
+      const mem = await NexoraDB.fetchAiMemory(companyId, "whatsapp", item.phone);
+      const facts = mem?.facts || {};
+      openModal({
+        title: `WhatsApp AI Memory — ${item.name || item.contact_name}`,
+        width: 560,
+        body: `
+          <div class="hint" style="margin:0 0 12px">Isolated memory strictly for <b>${esc(item.phone)}</b> on WhatsApp (${mem?.turn_count || 0} remembered turns). Never shared with other contacts or email.</div>
+          <label class="field"><span>Rolling Conversation Summary</span><textarea class="textarea" id="memSummary" style="min-height:95px" placeholder="AI automatically populates this after replies...">${esc(mem?.summary || "")}</textarea></label>
+          <div class="grid g2">
+            <label class="field"><span>Preferred Product</span><input class="input" id="mfProd" value="${esc(facts.preferred_product || "")}"></label>
+            <label class="field"><span>Budget</span><input class="input" id="mfBudget" value="${esc(facts.budget || "")}"></label>
+            <label class="field"><span>Intent</span><input class="input" id="mfIntent" value="${esc(facts.intent || "")}"></label>
+            <label class="field"><span>Language</span><input class="input" id="mfLang" value="${esc(facts.language || "")}"></label>
+            <label class="field"><span>Timeline</span><input class="input" id="mfTime" value="${esc(facts.timeline || "")}"></label>
+            <label class="field"><span>City</span><input class="input" id="mfCity" value="${esc(facts.city || "")}"></label>
+          </div>
+          <label class="field"><span>Objections / Notes</span><textarea class="textarea" id="mfNotes" style="min-height:60px">${esc(facts.custom_notes || facts.objections || "")}</textarea></label>`,
+        footer: `<button class="btn danger-soft" id="btnResetMem">Reset Memory</button><div style="flex:1"></div><button class="btn" onclick="closeModal()">Close</button><button class="btn primary" id="btnSaveMem">Save Memory</button>`,
+        onMount: (m) => {
+          m.querySelector("#btnResetMem").onclick = async () => {
+            if (!confirm("Clear AI memory for this WhatsApp contact?")) return;
+            await NexoraDB.deleteAiMemory(companyId, "whatsapp", item.phone);
+            closeModal(); toast("AI memory cleared", "info");
+          };
+          m.querySelector("#btnSaveMem").onclick = async () => {
+            await NexoraDB.saveAiMemory(companyId, {
+              channel: "whatsapp",
+              contact_key: item.phone,
+              lead_id: chatMode === "leads" ? item.id : null,
+              inquiry_id: chatMode === "inqs" ? item.id : null,
+              summary: m.querySelector("#memSummary").value.trim(),
+              turn_count: mem?.turn_count || 0,
+              facts: {
+                ...facts,
+                preferred_product: m.querySelector("#mfProd").value.trim(),
+                budget: m.querySelector("#mfBudget").value.trim(),
+                intent: m.querySelector("#mfIntent").value.trim(),
+                language: m.querySelector("#mfLang").value.trim(),
+                timeline: m.querySelector("#mfTime").value.trim(),
+                city: m.querySelector("#mfCity").value.trim(),
+                custom_notes: m.querySelector("#mfNotes").value.trim()
+              }
+            });
+            closeModal(); toast("AI memory saved!");
+          };
+        }
+      });
+    };
 
     document.getElementById("btnHide").onclick = async () => { chatMode === "leads" ? await NexoraDB.setLeadHidden(item.id, true) : await NexoraDB.setInquiryHidden(item.id, true); toast("Hidden", "info"); activeId = null; load(); };
     document.getElementById("btnBlk").onclick = async () => { if (!confirm(`Block ${item.phone}?`)) return; await NexoraDB.blockContact(companyId, { channel: "whatsapp", contact_value: item.phone }); chatMode === "leads" ? await NexoraDB.setLeadHidden(item.id, true) : await NexoraDB.setInquiryHidden(item.id, true); toast("Blocked", "info"); activeId = null; load(); };
@@ -235,7 +286,7 @@
     cb.scrollTop = cb.scrollHeight;
 
     document.getElementById("btnAi").onclick = async () => {
-      const r = await fetch("/api/ai-reply", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId, channel: "whatsapp", lead: chatMode === "leads" ? item : { name: item.contact_name }, inquiryId: chatMode === "inqs" ? item.id : null }) });
+      const r = await fetch("/api/ai-reply", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId, channel: "whatsapp", lead: chatMode === "leads" ? item : { name: item.contact_name, phone: item.phone }, inquiryId: chatMode === "inqs" ? item.id : null, contactPhone: item.phone }) });
       const d = await r.json().catch(() => ({}));
       if (d.ok) document.getElementById("cInp").value = d.reply; else toast(d.error || "AI not configured", "err");
     };

@@ -42,7 +42,7 @@ module.exports = async function handler(req, res) {
       const contactName = change.contacts?.[0]?.profile?.name || `WhatsApp +${fromPhone}`;
       const extId = msg.id || "";
       if (!fromPhone) return res.status(200).json({ ok: true });
-      if (await isBlockedContact(cid, 'whatsapp', fromPhone)) return res.status(200).json({ ok: true, blocked: true });
+      if (await isBlockedContact(cid, "whatsapp", fromPhone)) return res.status(200).json({ ok: true, blocked: true });
 
       if (extId) {
         const dup = await sbGet(`nexora_messages?company_id=eq.${cid}&external_id=eq.${encodeURIComponent(extId)}&limit=1`);
@@ -55,14 +55,17 @@ module.exports = async function handler(req, res) {
       let inquiryId = null;
       const nowIso = new Date().toISOString();
 
+      // Gatekeeping: new WhatsApp contacts stay in Inquiries (NOT pipeline) unless auto_create_lead_on_wa is explicitly enabled
       if (lead?.id) {
         await sbPatch(`nexora_leads?id=eq.${lead.id}`, { last_inbound_wa_at: nowIso });
-      } else if (s?.auto_create_lead_on_wa) {
+      } else if (s?.auto_create_lead_on_wa === true) {
         const st = (await sbGet(`nexora_stages?company_id=eq.${cid}&order=position.asc&limit=1`))[0];
+        const waSrc = (await sbGet(`nexora_sources?company_id=eq.${cid}&utm_value=eq.whatsapp&limit=1`))[0];
         lead = await sbPost("nexora_leads", {
           company_id: cid, pipeline_id: st?.pipeline_id || null, stage_id: st?.id || null,
-          name: contactName, phone: `+${fromPhone}`, source: "Meta WABA",
-          assigned_type: "ai", assigned_name: "AI Agent", last_inbound_wa_at: nowIso
+          name: contactName, phone: `+${fromPhone}`, source: waSrc?.name || "WhatsApp",
+          source_id: waSrc?.id || null, assigned_type: "ai", assigned_name: "AI Agent",
+          ai_mode: "hybrid", last_inbound_wa_at: nowIso
         });
       } else {
         const existingInq = (await sbGet(`nexora_inquiries?company_id=eq.${cid}&status=eq.open&phone=ilike.*${encodeURIComponent(last10)}*&limit=1`))[0] || null;
@@ -83,19 +86,45 @@ module.exports = async function handler(req, res) {
 
       await createNotification(cid, { icon: "fa-whatsapp", color: "#25d366", text: `<b>${contactName}</b>: "${textBody.slice(0, 65)}"` });
 
-      if (lead?.id) {
-        const wfs = await sbGet(`nexora_workflows?company_id=eq.${cid}&trigger_type=eq.on_message&active=eq.true`);
-        for (const wf of wfs) {
-          const run = await sbPost("nexora_workflow_runs", { company_id: cid, workflow_id: wf.id, lead_id: lead.id, lead_name: lead.name, workflow_name: wf.name, current_step: 0, status: "waiting", next_run_at: nowIso, logs: [`WABA inbound: "${textBody.slice(0, 50)}"`] });
-          if (run?.id) await executeDueWorkflows({ runId: run.id, incomingText: textBody });
-        }
-      } else if (inquiryId && s?.ai_auto_reply) {
-        const ai = await generateAiReply({ companyId: cid, channel: "whatsapp", lead: { name: contactName }, inquiryId, customerMessage: textBody });
+      // Direct AI auto-reply using isolated per-contact WhatsApp memory (for BOTH leads & inquiries)
+      const autoReplyOn = s?.ai_auto_reply !== false;
+      const shouldAiReply = autoReplyOn && (lead?.id ? lead.ai_mode !== "human" : !!inquiryId);
+      if (shouldAiReply) {
+        const ai = await generateAiReply({
+          companyId: cid,
+          channel: "whatsapp",
+          lead: lead?.id ? lead : { name: contactName, phone: `+${fromPhone}` },
+          inquiryId,
+          contactPhone: fromPhone,
+          customerMessage: textBody,
+          saveMemory: true
+        });
         if (ai.ok && ai.reply) {
           const sent = await sendWhatsAppMessage({ companyId: cid, to: fromPhone, message: ai.reply });
-          await sbPost("nexora_messages", { company_id: cid, inquiry_id: inquiryId, channel: "whatsapp", channel_label: "Meta WABA", direction: "outbound", recipient: `+${fromPhone}`, body: ai.reply, status: sent.ok ? "sent" : "failed", external_id: sent.messageId || "", is_ai: true });
+          await sbPost("nexora_messages", {
+            company_id: cid, lead_id: lead?.id || null, inquiry_id: inquiryId,
+            channel: "whatsapp", channel_label: "Meta WABA", direction: "outbound",
+            recipient: `+${fromPhone}`, body: ai.reply, status: sent.ok ? "sent" : "failed",
+            external_id: sent.messageId || "", is_ai: true
+          });
         }
       }
+
+      // Also trigger matching workflows for leads
+      if (lead?.id) {
+        const allWfs = await sbGet(`nexora_workflows?company_id=eq.${cid}&active=eq.true`);
+        const wfs = allWfs.filter((w) => ["on_message", "inbound_msg", "whatsapp_reply"].includes(w.trigger_type));
+        for (const wf of wfs) {
+          if (wf.product_id && lead.product_id && wf.product_id !== lead.product_id) continue;
+          const run = await sbPost("nexora_workflow_runs", {
+            company_id: cid, workflow_id: wf.id, lead_id: lead.id,
+            lead_name: lead.name, workflow_name: wf.name, current_step: 0,
+            status: "waiting", next_run_at: nowIso, logs: [`WABA inbound: "${textBody.slice(0, 50)}"`]
+          });
+          if (run?.id) await executeDueWorkflows({ runId: run.id, incomingText: textBody });
+        }
+      }
+
       return res.status(200).json({ ok: true });
     } catch (err) {
       return res.status(200).json({ ok: false, error: err.message });

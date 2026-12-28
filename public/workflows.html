@@ -26,20 +26,24 @@
   const { esc, icon, toast, openModal, closeModal, lockedState, emptyState } = NexusUI;
 
   const WF_TYPES = {
-    trigger: { label: "Trigger", color: "#3b82f6", subtypes: { form_submitted: "Form Submitted", new_lead: "New Lead Created", stage_change: "Deal Stage Changed", on_message: "Inbound WABA / Email" } },
+    trigger: { label: "Trigger", color: "#3b82f6", subtypes: {
+      form_submitted: "Form Submitted", new_lead: "New Lead Created", stage_change: "Deal Stage Changed",
+      deal_won: "Deal Won", deal_lost: "Deal Lost", whatsapp_reply: "WhatsApp Reply",
+      email_received: "Email Received", source_assigned: "Source Assigned", campaign_matched: "Campaign Matched"
+    }},
     action: { label: "Action", color: "#10b981", subtypes: { send_whatsapp: "Send WhatsApp", send_email: "Send Email", assign_lead: "Assign Lead (Rule)", assign_user: "Assign User", move_stage: "Move Deal Stage", ai_reply: "AI Agent Reply", create_task: "Create Task" } },
-    condition: { label: "Condition", color: "#f59e0b", subtypes: { field_equals: "Field Equals" } },
+    condition: { label: "Condition", color: "#f59e0b", subtypes: { field_equals: "Field / Keyword Match" } },
     delay: { label: "Delay", color: "#8b5cf6", subtypes: { wait: "Wait" } }
   };
   const uid = (p) => p + "_" + Math.random().toString(36).slice(2, 8);
   const wfLabel = (n) => WF_TYPES[n.type]?.subtypes[n.subtype] || n.type;
 
-  let products = [], pipelines = [], stages = [], forms = [], templates = [], users = [], rules = [], leads = [], workflows = [];
+  let products = [], pipelines = [], stages = [], forms = [], templates = [], users = [], rules = [], leads = [], workflows = [], sources = [], campaigns = [];
   let filterProd = "all", editingId = null, selNode = null, selEdge = null;
   let pan = { x: 0, y: 0 }, zoom = 1, cleanup = null;
 
   async function load() {
-    [products, pipelines, stages, forms, templates, users, rules, leads, workflows] = await Promise.all([
+    [products, pipelines, stages, forms, templates, users, rules, leads, workflows, sources, campaigns] = await Promise.all([
       NexoraDB.fetchProducts(companyId),
       NexoraDB.fetchPipelines(companyId),
       NexoraDB.fetchStages(companyId),
@@ -48,7 +52,9 @@
       NexoraDB.fetchUsers(companyId),
       NexoraDB.fetchAssignmentRules(companyId),
       NexoraDB.fetchLeads(companyId),
-      NexoraDB.fetchWorkflows(companyId)
+      NexoraDB.fetchWorkflows(companyId),
+      NexoraDB.fetchSources(companyId),
+      NexoraDB.fetchMarketingCampaigns(companyId)
     ]);
     // Ensure legacy workflows have graph_data
     workflows.forEach((w) => {
@@ -67,6 +73,12 @@
   function wfSummary(n) {
     const c = n.config || {};
     if (n.subtype === "form_submitted") return `Form: <b>${esc(forms.find((x) => x.id === c.formId)?.name || "Not set")}</b>`;
+    if (n.subtype === "source_assigned") return `Source: <b>${esc(sources.find((x) => x.id === c.sourceId)?.name || "Any source")}</b>`;
+    if (n.subtype === "campaign_matched") return `Campaign: <b>${esc(campaigns.find((x) => x.id === c.campaignId)?.name || "Any campaign")}</b>`;
+    if (n.subtype === "deal_won") return "When a deal moves to a Won stage";
+    if (n.subtype === "deal_lost") return "When a deal moves to a Lost stage";
+    if (n.subtype === "whatsapp_reply") return "On inbound WhatsApp reply (with AI memory)";
+    if (n.subtype === "email_received") return "On inbound email (Webhook / Gmail Sync)";
     if (n.subtype === "send_whatsapp" || n.subtype === "send_email") return `Template: <b>${esc(templates.find((x) => x.id === c.templateId)?.name || "Not set")}</b>`;
     if (n.subtype === "assign_lead") return `Rule: <b>${esc(rules.find((x) => x.id === c.ruleId)?.name || "Not set")}</b>`;
     if (n.subtype === "assign_user") return `To: <b>${esc(users.find((x) => x.id === c.userId)?.name || "Not set")}</b>`;
@@ -106,6 +118,8 @@
         steps.push({ type: "ai_reply", channel: c.channel || "whatsapp" });
       } else if (cur.subtype === "assign_lead") {
         steps.push({ type: "assign_lead", rule_id: c.ruleId || null });
+      } else if (cur.subtype === "field_equals") {
+        steps.push({ type: "condition", field: c.field || "source_id", value: c.value || "", stop_on_false: true });
       }
     }
     const trigStage = trig?.config?.stageName || "";
@@ -379,6 +393,10 @@
       let fields = "";
       if (node.subtype === "form_submitted") {
         fields = `<label class="field"><span>Form (this product) <span class="req">*</span></span><select class="select" id="cfgForm"><option value="">— pick a form —</option>${prodForms.map((f) => `<option value="${f.id}" ${c.formId === f.id ? "selected" : ""}>${esc(f.name)}</option>`).join("")}</select></label>`;
+      } else if (node.subtype === "source_assigned") {
+        fields = `<label class="field"><span>Source</span><select class="select" id="cfgSrc"><option value="">— Any source —</option>${sources.map((s) => `<option value="${s.id}" ${c.sourceId === s.id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></label>`;
+      } else if (node.subtype === "campaign_matched") {
+        fields = `<label class="field"><span>Campaign</span><select class="select" id="cfgCamp"><option value="">— Any campaign —</option>${campaigns.map((cp) => `<option value="${cp.id}" ${c.campaignId === cp.id ? "selected" : ""}>${esc(cp.name)}</option>`).join("")}</select></label>`;
       } else if (node.subtype === "stage_change") {
         fields = `<label class="field"><span>Stage</span><select class="select" id="cfgStName"><option value="">— Any stage —</option>${prodStages.map((s) => `<option value="${esc(s.name)}" ${c.stageName === s.name ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></label>`;
       } else if (node.subtype === "send_whatsapp" || node.subtype === "send_email") {
@@ -410,7 +428,7 @@
         </div>`;
 
       const bind = (id, key, isNum = false) => { const el = document.getElementById(id); if (el) el.onchange = el.oninput = () => { c[key] = isNum ? Number(el.value || 1) : el.value; renderNodes(); refreshVal(); if (id === "cfgTpl") renderConfig(); }; };
-      bind("cfgForm", "formId"); bind("cfgStName", "stageName"); bind("cfgTpl", "templateId"); bind("cfgRule", "ruleId");
+      bind("cfgForm", "formId"); bind("cfgSrc", "sourceId"); bind("cfgCamp", "campaignId"); bind("cfgStName", "stageName"); bind("cfgTpl", "templateId"); bind("cfgRule", "ruleId");
       bind("cfgUser", "userId"); bind("cfgStage", "stageId"); bind("cfgAmt", "amount", true); bind("cfgUnit", "unit");
       bind("cfgFld", "field"); bind("cfgVal", "value"); bind("cfgTask", "title"); bind("cfgAiCh", "channel");
       document.getElementById("cfgAddAfter").onclick = () => openAddAfterModal(node);

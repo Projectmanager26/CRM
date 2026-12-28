@@ -117,11 +117,13 @@ window.NexusUI = (function () {
   }
 
   async function openGlobalAddLeadModal(companyId) {
-    const [products, pipes, stages, users] = await Promise.all([
+    const [products, pipes, stages, users, sources, campaigns] = await Promise.all([
       window.NexoraDB.fetchProducts(companyId),
       window.NexoraDB.fetchPipelines(companyId),
       window.NexoraDB.fetchStages(companyId),
-      window.NexoraDB.fetchUsers(companyId)
+      window.NexoraDB.fetchUsers(companyId),
+      window.NexoraDB.fetchSources(companyId),
+      window.NexoraDB.fetchMarketingCampaigns(companyId)
     ]);
     if (!products.length) {
       toast("Add a product first before creating leads.", "err");
@@ -135,6 +137,9 @@ window.NexusUI = (function () {
     }
     const prodOpts = products.map((p) => `<option value="${p.id}" data-price="${p.price || 0}" data-name="${esc(p.name)}">${esc(p.name)} (${money(p.price)})</option>`).join("");
     const userOpts = `<option value="">Auto-assign (use rules)</option>` + users.map((u) => `<option value="${u.id}">${esc(u.name)}</option>`).join("");
+    const srcList = sources.filter((s) => s.active !== false);
+    const srcOpts = srcList.map((s) => `<option value="${s.id}" data-name="${esc(s.name)}">${esc(s.name)}</option>`).join("") || `<option value="" data-name="Unknown">Unknown</option>`;
+    const campOpts = `<option value="">— None —</option>` + campaigns.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("");
 
     openModal({
       title: "Add New Deal / Lead",
@@ -156,9 +161,12 @@ window.NexusUI = (function () {
           <label class="field"><span>Email</span><input class="input" type="email" id="glEmail" placeholder="name@company.com"></label>
           <label class="field"><span>Company</span><input class="input" id="glCompany" placeholder="Company name"></label>
         </div>
-        <div class="grid g3">
+        <div class="grid g2">
+          <label class="field"><span>Source</span><select class="select" id="glSource">${srcOpts}</select></label>
+          <label class="field"><span>Campaign (optional)</span><select class="select" id="glCamp">${campOpts}</select></label>
+        </div>
+        <div class="grid g2">
           <label class="field"><span>Deal Value</span><input class="input" type="number" id="glVal" value="0" min="0"></label>
-          <label class="field"><span>Source</span><select class="select" id="glSource"><option>Manual</option><option>Website</option><option>WhatsApp</option><option>Email</option><option>Referral</option><option>Ads</option><option>Event</option></select></label>
           <label class="field"><span>Country</span><input class="input" id="glCountry" placeholder="IN / US / GB"></label>
         </div>
         <label class="field"><span>Notes</span><textarea class="textarea" id="glNotes" style="min-height:60px"></textarea></label>
@@ -189,6 +197,9 @@ window.NexusUI = (function () {
         document.getElementById("glSubmitBtn").onclick = async () => {
           const btn = document.getElementById("glSubmitBtn");
           const opt = prodSel.selectedOptions[0];
+          const srcSel = document.getElementById("glSource");
+          const srcOpt = srcSel.selectedOptions[0];
+          const campId = document.getElementById("glCamp").value || null;
           const draft = {
             product_id: prodSel.value || null,
             product_name: opt?.dataset?.name || "",
@@ -201,7 +212,9 @@ window.NexusUI = (function () {
             company: document.getElementById("glCompany").value.trim(),
             country: document.getElementById("glCountry").value.trim().toUpperCase(),
             deal_value: Number(valInp.value || 0),
-            source: document.getElementById("glSource").value,
+            source_id: srcSel.value || null,
+            source: srcOpt?.dataset?.name || "Unknown",
+            campaign_id: campId,
             notes: document.getElementById("glNotes").value.trim()
           };
           const err = window.NexusValidators?.deal(draft, pipes, stages);
@@ -212,14 +225,14 @@ window.NexusUI = (function () {
             const created = await window.NexoraDB.createLead(companyId, draft);
             if (!draft.owner_id && window.NexusAssignment) {
               const res = await window.NexusAssignment.assignAndLog(companyId, created, {
-                source: draft.source, value: draft.deal_value, country: draft.country
+                source: draft.source, sourceId: draft.source_id, campaignId: draft.campaign_id, value: draft.deal_value, country: draft.country
               });
               if (res?.user) toast(`Assigned to ${res.user.name} via ${res.rule.name}`, "info");
             }
             await window.NexoraDB.addActivity(companyId, created.id, "deal", `New deal <b>${esc(created.name)}</b> created (${money(created.deal_value)})`);
             fetch("/api/trigger-workflow", {
               method: "POST", headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ companyId, triggerType: "new_lead", productId: created.product_id, leadId: created.id, leadName: created.name })
+              body: JSON.stringify({ companyId, triggerType: "new_lead", productId: created.product_id, sourceId: created.source_id, campaignId: created.campaign_id, leadId: created.id, leadName: created.name })
             }).catch(() => {});
             toast("Deal created!");
             closeModal();
@@ -237,6 +250,9 @@ window.NexusUI = (function () {
     { group: "Workspace" },
     { id: "dashboard", label: "Dashboard", href: "index.html", icon: "dashboard" },
     { id: "products", label: "Products", href: "products.html", icon: "product" },
+    { id: "sources", label: "Sources", href: "sources.html", icon: "source" },
+    { id: "campaigns", label: "Campaigns", href: "campaigns.html", icon: "campaign" },
+    { id: "import", label: "Import Leads", href: "import.html", icon: "import" },
     { id: "pipelines", label: "Pipeline", href: "pipelines.html", icon: "pipeline" },
     { id: "form-builder", label: "Form Builder", href: "form-builder.html", icon: "forms" },
     { id: "leads", label: "Lead DB", href: "leads.html", icon: "leads" },

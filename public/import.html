@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>NexusCRM · Import Leads</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,600;14..32,700;14..32,800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/styles.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+.wiz-steps{display:flex;gap:8px;margin-bottom:18px;flex-wrap:wrap}
+.wiz-step{display:flex;align-items:center;gap:8px;padding:8px 14px;border-radius:10px;border:1px solid var(--border);background:var(--surface);font-size:12.5px;font-weight:600;color:var(--text-muted)}
+.wiz-step.on{border-color:var(--primary);background:var(--primary-soft);color:var(--primary)}
+.wiz-step.done{border-color:var(--success);color:var(--success)}
+.wiz-num{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;background:var(--surface-2);font-size:11px;font-weight:800}
+.wiz-step.on .wiz-num{background:var(--primary);color:#fff}
+.wiz-step.done .wiz-num{background:var(--success);color:#fff}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside id="appSidebar"></aside>
+  <div class="main">
+    <header id="appTopbar"></header>
+    <main class="page" id="impRoot"></main>
+  </div>
+</div>
+<script src="js/config.js"></script>
+<script src="js/db.js"></script>
+<script src="js/engines.js"></script>
+<script src="js/layout.js"></script>
+<script>
+(async () => {
+  const { companyId } = await NexusUI.bootPage("import", "Import Leads");
+  if (!companyId) return;
+  const { esc, money, icon, toast, lockedState, setBtnLoading } = NexusUI;
+
+  let [products, pipelines, stages, sources, campaigns, existingLeads] = await Promise.all([
+    NexoraDB.fetchProducts(companyId),
+    NexoraDB.fetchPipelines(companyId),
+    NexoraDB.fetchStages(companyId),
+    NexoraDB.fetchSources(companyId),
+    NexoraDB.fetchMarketingCampaigns(companyId),
+    NexoraDB.fetchLeads(companyId)
+  ]);
+
+  if (!products.length || !pipelines.length) {
+    document.getElementById("impRoot").innerHTML = `<div class="page-head"><div><h1>Bulk Import Wizard</h1><p>Import leads from CSV with source attribution and auto-assignment.</p></div></div>` +
+      lockedState({ title: !products.length ? "Add a product first" : "Create a pipeline first", message: "Imported deals need a product and target pipeline.", ctaLabel: !products.length ? "Go to Products" : "Go to Pipelines", ctaHref: !products.length ? "products.html" : "pipelines.html", iconName: !products.length ? "product" : "pipeline" });
+    return;
+  }
+
+  let step = 1; // 1=Upload, 2=Source & Campaign, 3=Map, 4=Preview/Import, 5=Results
+  let rawCsv = "", headers = [], rows = [];
+  let cfg = {
+    product_id: products[0].id,
+    pipeline_id: pipelines.find((p) => p.product_id === products[0].id)?.id || pipelines[0].id,
+    stage_id: "",
+    sourceMode: "batch", // batch | per_row
+    batchSourceId: (sources.find((s) => !s.is_system) || sources[0])?.id || "",
+    campaignId: "",
+    dupMode: "skip", // skip | update_deal | create_new
+    autoAssign: true,
+    triggerWorkflow: false
+  };
+  let colMap = { name: "", email: "", phone: "", company: "", country: "", deal_value: "", notes: "", source: "" };
+  let results = null;
+
+  function parseCSV(text) {
+    const out = [];
+    let row = [], field = "", inQ = false;
+    const src = String(text || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+    for (let i = 0; i < src.length; i++) {
+      const ch = src[i], next = src[i + 1];
+      if (inQ) {
+        if (ch === '"' && next === '"') { field += '"'; i++; }
+        else if (ch === '"') inQ = false;
+        else field += ch;
+      } else {
+        if (ch === '"') inQ = true;
+        else if (ch === ",") { row.push(field.trim()); field = ""; }
+        else if (ch === "\n") { row.push(field.trim()); if (row.some((c) => c !== "")) out.push(row); row = []; field = ""; }
+        else field += ch;
+      }
+    }
+    row.push(field.trim());
+    if (row.some((c) => c !== "")) out.push(row);
+    return out;
+  }
+
+  function autoMapColumns() {
+    colMap = { name: "", email: "", phone: "", company: "", country: "", deal_value: "", notes: "", source: "" };
+    headers.forEach((h) => {
+      const k = h.toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (!colMap.name && ["name","fullname","leadname","contactname","customername","dealtitle"].includes(k)) colMap.name = h;
+      else if (!colMap.email && ["email","emailaddress","workemail","mail"].includes(k)) colMap.email = h;
+      else if (!colMap.phone && ["phone","phonenumber","mobile","whatsapp","contact","tel"].includes(k)) colMap.phone = h;
+      else if (!colMap.company && ["company","companyname","org","organization","business"].includes(k)) colMap.company = h;
+      else if (!colMap.country && ["country","countrycode","nation"].includes(k)) colMap.country = h;
+      else if (!colMap.deal_value && ["value","dealvalue","budget","amount","price","revenue"].includes(k)) colMap.deal_value = h;
+      else if (!colMap.notes && ["notes","note","message","comment","comments","remarks"].includes(k)) colMap.notes = h;
+      else if (!colMap.source && ["source","leadsource","utmsource","channel"].includes(k)) colMap.source = h;
+    });
+  }
+
+  function sampleCsvText() {
+    return [
+      "full_name,email,phone_number,company,country,budget,source,notes",
+      'Rohan Desai,rohan@acme.in,+919820011122,"Acme, Inc.",IN,35000,google_ads,"Interested in annual plan"',
+      "Ananya Iyer,ananya@spark.co,+919811122233,Spark Tech,IN,52000,meta_ads,Needs team demo",
+      "John Miller,john@northstar.us,+15559876543,Northstar,US,120000,Referral,Enterprise inquiry",
+      "Sara Khan,sara@cloudx.ae,+971501234567,CloudX,AE,45000,mystery_channel,Check source fallback"
+    ].join("\r\n");
+  }
+
+  function rowObj(r) {
+    const o = {};
+    headers.forEach((h, i) => { o[h] = r[i] ?? ""; });
+    return o;
+  }
+
+  function resolveRowSource(obj) {
+    if (cfg.sourceMode === "per_row" && colMap.source) {
+      const raw = String(obj[colMap.source] || "").trim();
+      return { raw, ...NexusSources.resolveSource(raw, sources) };
+    }
+    const src = sources.find((s) => s.id === cfg.batchSourceId) || NexusSources.getUnknown(sources);
+    return { raw: src.name, source: src, resolved: true, method: "batch" };
+  }
+
+  function renderWizardHeader() {
+    const labels = ["Upload CSV", "Source & Campaign", "Map Columns", "Preview & Import"];
+    return `<div class="wiz-steps">${labels.map((l, i) => {
+      const n = i + 1;
+      const cls = step === n ? "on" : step > n ? "done" : "";
+      return `<div class="wiz-step ${cls}"><span class="wiz-num">${step > n ? "✓" : n}</span>${l}</div>`;
+    }).join("")}</div>`;
+  }
+
+  function render() {
+    const root = document.getElementById("impRoot");
+    const prodPipes = pipelines.filter((p) => p.product_id === cfg.product_id || !p.product_id);
+    if (!prodPipes.some((p) => p.id === cfg.pipeline_id)) cfg.pipeline_id = prodPipes[0]?.id || "";
+    const pStages = stages.filter((s) => s.pipeline_id === cfg.pipeline_id).sort((a, b) => (a.position || 0) - (b.position || 0));
+    if (!pStages.some((s) => s.id === cfg.stage_id)) cfg.stage_id = (pStages.find((s) => (s.stage_type || "open") === "open") || pStages[0])?.id || "";
+
+    let body = "";
+    if (step === 1) {
+      body = `<div class="card"><div class="card-head"><h3>Step 1 — Upload or Paste CSV</h3><button class="btn sm" id="btnSample">${icon("download")} Sample CSV</button></div>
+        <div class="card-body">
+          <div style="border:2px dashed var(--border-2);border-radius:12px;padding:24px;text-align:center;margin-bottom:14px;background:var(--surface-2)">
+            <input type="file" id="csvFile" accept=".csv,text/csv" style="margin-bottom:6px">
+            <div class="hint">Upload a UTF-8 .csv file (supports quoted commas & CRLF) or paste below.</div>
+          </div>
+          <label class="field"><span>Or paste CSV data</span><textarea class="textarea" id="csvPaste" style="min-height:170px;font-family:ui-monospace,monospace;font-size:12px" placeholder="full_name,email,phone_number,source">${esc(rawCsv)}</textarea></label>
+          <div class="row" style="justify-content:flex-end"><button class="btn primary" id="btnNext1">Next: Source & Campaign →</button></div>
+        </div></div>`;
+    } else if (step === 2) {
+      body = `<div class="card"><div class="card-head"><h3>Step 2 — Destination, Source & Campaign</h3><span class="badge b-blue">${rows.length} rows detected</span></div>
+        <div class="card-body">
+          <div class="grid g3">
+            <label class="field"><span>Product <span class="req">*</span></span><select class="select" id="iProd">${products.map((p) => `<option value="${p.id}" ${cfg.product_id === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>
+            <label class="field"><span>Pipeline <span class="req">*</span></span><select class="select" id="iPipe">${prodPipes.map((p) => `<option value="${p.id}" ${cfg.pipeline_id === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>
+            <label class="field"><span>Stage</span><select class="select" id="iStage">${pStages.map((s) => `<option value="${s.id}" ${cfg.stage_id === s.id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></label>
+          </div>
+          <hr style="border:none;border-top:1px solid var(--border);margin:14px 0">
+          <label class="check"><input type="checkbox" id="iPerRow" ${cfg.sourceMode === "per_row" ? "checked" : ""}> Use per-row source column from CSV (instead of one batch source)</label>
+          <div class="grid g2" style="margin-top:8px">
+            <label class="field"><span>Batch Source ${cfg.sourceMode === "per_row" ? "(disabled — per-row mode)" : ""}</span>
+              <select class="select" id="iBatchSrc" ${cfg.sourceMode === "per_row" ? "disabled" : ""}>${sources.filter((s) => s.active !== false).map((s) => `<option value="${s.id}" ${cfg.batchSourceId === s.id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></label>
+            <label class="field"><span>Campaign (optional)</span>
+              <select class="select" id="iCamp"><option value="">— None —</option>${campaigns.map((c) => `<option value="${c.id}" ${cfg.campaignId === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>
+          </div>
+          <div class="grid g2">
+            <label class="field"><span>Duplicate Handling (by email / phone)</span>
+              <select class="select" id="iDup">
+                <option value="skip" ${cfg.dupMode === "skip" ? "selected" : ""}>Skip duplicates</option>
+                <option value="update_deal" ${cfg.dupMode === "update_deal" ? "selected" : ""}>Update existing + create new deal</option>
+                <option value="create_new" ${cfg.dupMode === "create_new" ? "selected" : ""}>Create new lead always</option>
+              </select></label>
+            <div style="display:flex;flex-direction:column;justify-content:center;gap:4px;padding-top:10px">
+              <label class="check" style="margin:0"><input type="checkbox" id="iAssign" ${cfg.autoAssign ? "checked" : ""}> Auto-assign via Lead Assignment Engine</label>
+              <label class="check" style="margin:0"><input type="checkbox" id="iWf" ${cfg.triggerWorkflow ? "checked" : ""}> Fire active workflows on each lead</label>
+            </div>
+          </div>
+          <div class="row" style="justify-content:space-between;margin-top:12px">
+            <button class="btn" id="btnBack2">← Back</button>
+            <button class="btn primary" id="btnNext2">Next: Map Columns →</button>
+          </div>
+        </div></div>`;
+    } else if (step === 3) {
+      const fields = [
+        ["name", "Name / Deal Title *"], ["email", "Email"], ["phone", "Phone / WhatsApp"],
+        ["company", "Company"], ["country", "Country"], ["deal_value", "Deal Value / Budget"], ["notes", "Notes"]
+      ];
+      if (cfg.sourceMode === "per_row") fields.push(["source", "Source Column (exact → UTM → fuzzy → Unknown)"]);
+      const optHtml = (sel) => `<option value="">— Ignore —</option>` + headers.map((h) => `<option value="${esc(h)}" ${sel === h ? "selected" : ""}>${esc(h)}</option>`).join("");
+      body = `<div class="card"><div class="card-head"><h3>Step 3 — Map CSV Columns</h3><span class="badge b-green">Auto-mapped</span></div>
+        <div class="card-body">
+          <div class="grid g2">${fields.map(([k, lbl]) => `<label class="field"><span>${lbl}</span><select class="select" data-map="${k}">${optHtml(colMap[k])}</select></label>`).join("")}</div>
+          <div class="row" style="justify-content:space-between;margin-top:10px">
+            <button class="btn" id="btnBack3">← Back</button>
+            <button class="btn primary" id="btnNext3">Next: Preview & Import →</button>
+          </div>
+        </div></div>`;
+    } else if (step === 4) {
+      const preview = rows.slice(0, 100);
+      body = `<div class="card"><div class="card-head"><h3>Step 4 — Preview (${preview.length} of ${rows.length} rows)</h3><span class="badge b-purple">${cfg.sourceMode === "per_row" ? "Per-row resolution" : "Batch source"}</span></div>
+        <div class="card-body" style="padding:0"><div class="tbl-wrap" style="max-height:420px;overflow:auto">
+          <table><thead><tr><th>#</th><th>Name</th><th>Email</th><th>Phone</th><th>Value</th><th>Resolved Source</th></tr></thead>
+          <tbody>${preview.map((r, i) => {
+            const o = rowObj(r);
+            const sr = resolveRowSource(o);
+            return `<tr><td class="tnum">${i + 1}</td><td><b>${esc(o[colMap.name] || "—")}</b></td><td>${esc(o[colMap.email] || "—")}</td><td>${esc(o[colMap.phone] || "—")}</td><td>${money(o[colMap.deal_value] || 0)}</td>
+              <td>${NexusSources.badgeHtml(sr.source)} ${!sr.resolved && cfg.sourceMode === "per_row" ? `<span class="badge b-amber" style="font-size:10px">Unresolved: ${esc(sr.raw || "empty")}</span>` : ""}</td></tr>`;
+          }).join("")}</tbody></table>
+        </div></div>
+        <div class="card-body" style="border-top:1px solid var(--border);display:flex;justify-content:space-between">
+          <button class="btn" id="btnBack4">← Back</button>
+          <button class="btn primary" id="btnRunImport">${icon("zap")} Import ${rows.length} Leads</button>
+        </div></div>`;
+    } else {
+      body = `<div class="card"><div class="card-head"><h3>Import Complete</h3><span class="badge b-green">Finished</span></div>
+        <div class="card-body">
+          <div class="grid g4" style="margin-bottom:16px">
+            <div class="stat"><div class="lbl">Created</div><div class="val" style="color:var(--success)">${results.created}</div></div>
+            <div class="stat"><div class="lbl">Updated</div><div class="val" style="color:var(--info)">${results.updated}</div></div>
+            <div class="stat"><div class="lbl">Skipped</div><div class="val" style="color:var(--warning)">${results.skipped}</div></div>
+            <div class="stat"><div class="lbl">Unresolved Src</div><div class="val" style="color:var(--danger)">${results.unresolved.length}</div></div>
+          </div>
+          ${results.unresolved.length ? `<div class="val-banner" style="flex-direction:column;align-items:flex-start"><b>Unresolved source values (mapped to Unknown):</b><div class="row" style="gap:6px;margin-top:6px">${[...new Set(results.unresolved)].map((v) => `<span class="badge b-red">${esc(v || "(blank)")}</span>`).join("")}</div></div>` : ""}
+          <div class="row"><a class="btn primary" href="pipelines.html">View Pipeline →</a><a class="btn" href="index.html">Attribution Report</a><button class="btn" id="btnAgain">Import Another CSV</button></div>
+        </div></div>`;
+    }
+
+    root.innerHTML = `<div class="page-head"><div><h1>Bulk Import Wizard</h1><p>Upload CSV leads with column auto-mapping, UTM/fuzzy source resolution, duplicate handling & auto-assignment.</p></div></div>
+      ${step <= 4 ? renderWizardHeader() : ""}${body}`;
+
+    if (step === 1) {
+      document.getElementById("btnSample").onclick = () => {
+        const csv = sampleCsvText();
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+        a.download = "nexuscrm-sample-leads.csv"; a.click();
+        toast("Sample CSV downloaded!");
+      };
+      document.getElementById("csvFile").onchange = (e) => {
+        const file = e.target.files[0]; if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => { rawCsv = String(reader.result || ""); document.getElementById("csvPaste").value = rawCsv; toast(`Loaded ${file.name}`, "info"); };
+        reader.readAsText(file);
+      };
+      document.getElementById("btnNext1").onclick = () => {
+        rawCsv = document.getElementById("csvPaste").value.trim();
+        if (!rawCsv) return toast("Upload or paste CSV data first", "err");
+        const parsed = parseCSV(rawCsv);
+        if (parsed.length < 2) return toast("CSV needs a header row and at least one data row", "err");
+        headers = parsed[0]; rows = parsed.slice(1); autoMapColumns(); step = 2; render();
+      };
+    } else if (step === 2) {
+      document.getElementById("iProd").onchange = (e) => { cfg.product_id = e.target.value; render(); };
+      document.getElementById("iPipe").onchange = (e) => { cfg.pipeline_id = e.target.value; render(); };
+      document.getElementById("iStage").onchange = (e) => { cfg.stage_id = e.target.value; };
+      document.getElementById("iPerRow").onchange = (e) => { cfg.sourceMode = e.target.checked ? "per_row" : "batch"; render(); };
+      document.getElementById("iBatchSrc").onchange = (e) => { cfg.batchSourceId = e.target.value; };
+      document.getElementById("iCamp").onchange = (e) => { cfg.campaignId = e.target.value; };
+      document.getElementById("iDup").onchange = (e) => { cfg.dupMode = e.target.value; };
+      document.getElementById("iAssign").onchange = (e) => { cfg.autoAssign = e.target.checked; };
+      document.getElementById("iWf").onchange = (e) => { cfg.triggerWorkflow = e.target.checked; };
+      document.getElementById("btnBack2").onclick = () => { step = 1; render(); };
+      document.getElementById("btnNext2").onclick = () => { step = 3; render(); };
+    } else if (step === 3) {
+      root.querySelectorAll("[data-map]").forEach((s) => { s.onchange = () => { colMap[s.dataset.map] = s.value; }; });
+      document.getElementById("btnBack3").onclick = () => { step = 2; render(); };
+      document.getElementById("btnNext3").onclick = () => { if (!colMap.name) return toast("Please map the Name / Deal Title column", "err"); step = 4; render(); };
+    } else if (step === 4) {
+      document.getElementById("btnBack4").onclick = () => { step = 3; render(); };
+      document.getElementById("btnRunImport").onclick = runImport;
+    } else {
+      document.getElementById("btnAgain").onclick = () => { step = 1; rawCsv = ""; headers = []; rows = []; results = null; render(); };
+    }
+  }
+
+  async function runImport() {
+    const btn = document.getElementById("btnRunImport");
+    setBtnLoading(btn, true, "Importing...");
+    existingLeads = await NexoraDB.fetchLeads(companyId);
+    const emailMap = new Map(), phoneMap = new Map();
+    existingLeads.forEach((l) => {
+      if (l.email) emailMap.set(l.email.trim().toLowerCase(), l);
+      const ph = String(l.phone || "").replace(/[^0-9]/g, "").slice(-10);
+      if (ph) phoneMap.set(ph, l);
+    });
+
+    const prod = products.find((p) => p.id === cfg.product_id);
+    let created = 0, updated = 0, skipped = 0;
+    const unresolved = [];
+
+    for (const r of rows) {
+      const o = rowObj(r);
+      const name = String(o[colMap.name] || "").trim();
+      const email = String(o[colMap.email] || "").trim().toLowerCase();
+      const phone = String(o[colMap.phone] || "").trim();
+      const phKey = phone.replace(/[^0-9]/g, "").slice(-10);
+      if (!name) { skipped++; continue; }
+
+      const sr = resolveRowSource(o);
+      if (cfg.sourceMode === "per_row" && !sr.resolved) unresolved.push(sr.raw);
+
+      const dup = (email && emailMap.get(email)) || (phKey && phoneMap.get(phKey)) || null;
+      if (dup && cfg.dupMode === "skip") { skipped++; continue; }
+
+      if (dup && cfg.dupMode === "update_deal") {
+        await NexoraDB.updateLead(dup.id, { company: o[colMap.company] || dup.company, country: (o[colMap.country] || dup.country || "").toUpperCase(), notes: o[colMap.notes] || dup.notes });
+        updated++;
+      }
+
+      const lead = await NexoraDB.createLead(companyId, {
+        product_id: cfg.product_id, product_name: prod?.name || "",
+        pipeline_id: cfg.pipeline_id, stage_id: cfg.stage_id,
+        name, email, phone, company: o[colMap.company] || "",
+        country: String(o[colMap.country] || "").toUpperCase(),
+        deal_value: Number(String(o[colMap.deal_value] || 0).replace(/[^0-9.-]/g, "")) || 0,
+        notes: o[colMap.notes] || "",
+        source_id: sr.source?.id || null, source: sr.source?.name || "Unknown",
+        campaign_id: cfg.campaignId || null
+      });
+      created++;
+      if (email) emailMap.set(email, lead);
+      if (phKey) phoneMap.set(phKey, lead);
+
+      if (cfg.autoAssign) {
+        await NexusAssignment.assignAndLog(companyId, lead, {
+          source: lead.source, sourceId: lead.source_id, campaignId: lead.campaign_id, value: lead.deal_value, country: lead.country
+        });
+      }
+      if (cfg.triggerWorkflow) {
+        fetch("/api/trigger-workflow", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ companyId, triggerType: "new_lead", productId: lead.product_id, sourceId: lead.source_id, campaignId: lead.campaign_id, leadId: lead.id, leadName: lead.name })
+        }).catch(() => {});
+      }
+    }
+
+    await NexoraDB.addActivity(companyId, null, "import", `Bulk import completed: <b>${created}</b> created, <b>${updated}</b> updated, <b>${skipped}</b> skipped`);
+    results = { created, updated, skipped, unresolved };
+    step = 5; render(); toast(`Imported ${created} lead(s)!`);
+  }
+
+  render();
+})();
+</script>
+</body>
+</html>

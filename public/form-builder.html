@@ -131,7 +131,17 @@
                 <div><label class="lbl">Success Message</label><input class="inp" id="sMsg" value="Thank you! We will contact you shortly."></div>
               </div>
               <label class="check" style="margin:0"><input type="checkbox" id="sProgress"> Show step progress bar on multi-step forms</label>
-              <div class="hint">When submitted, leads are created in the target pipeline/stage, auto-assigned by your Lead Assignment rules, and trigger matching Workflows.</div>
+              <hr style="border:none;border-top:1px solid var(--border);margin:4px 0">
+              <div style="font-size:11px;font-weight:800;text-transform:uppercase;color:var(--primary)">Lead source attribution</div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+                <div><label class="lbl">Attribution Mode</label><select class="inp" id="sSrcMode"><option value="auto">Auto-detect from URL (UTM)</option><option value="locked">Locked to one source</option></select></div>
+                <div><label class="lbl" id="sSrcLbl">Locked Source</label><select class="inp" id="sSrcId"></select></div>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+                <div><label class="lbl">Fallback Source (if no UTM match)</label><select class="inp" id="sFbSrcId"></select></div>
+                <div><label class="lbl">Campaign (optional)</label><select class="inp" id="sCampId"></select></div>
+              </div>
+              <div class="hint">When submitted, leads are created with the resolved source & campaign, auto-assigned by your Lead Assignment rules, and trigger matching Workflows.</div>
             </div>
           </div>
           <div class="card" style="align-content:start"><div class="card-head"><h3>Shareable Link & Embed Code</h3></div>
@@ -179,12 +189,14 @@
     ]}
   ];
 
-  let [products, forms, pipes, stages, workflows] = await Promise.all([
+  let [products, forms, pipes, stages, workflows, sources, campaigns] = await Promise.all([
     NexoraDB.fetchProducts(cid),
     NexoraDB.fetchForms(cid),
     NexoraDB.fetchPipelines(cid),
     NexoraDB.fetchStages(cid),
-    NexoraDB.fetchWorkflows(cid)
+    NexoraDB.fetchWorkflows(cid),
+    NexoraDB.fetchSources(cid),
+    NexoraDB.fetchMarketingCampaigns(cid)
   ]);
 
   if (!products.length) {
@@ -449,31 +461,122 @@
     document.getElementById("sEmbed").textContent = curForm.id
       ? `<iframe src="${url}" style="width:100%;min-height:600px;border:0;border-radius:14px"></iframe>`
       : "Save form first to generate embed code.";
+
+    // Source Attribution bindings
+    const activeSrcs = sources.filter((s) => s.active !== false);
+    const srcModeSel = document.getElementById("sSrcMode");
+    const srcSel = document.getElementById("sSrcId");
+    const fbSel = document.getElementById("sFbSrcId");
+    const campSel = document.getElementById("sCampId");
+    srcModeSel.value = curForm.source_mode || "auto";
+    srcSel.innerHTML = `<option value="">— Select source —</option>` + activeSrcs.map((s) => `<option value="${s.id}" ${curForm.source_id === s.id ? "selected" : ""}>${esc(s.name)}</option>`).join("");
+    fbSel.innerHTML = sources.map((s) => `<option value="${s.id}" ${curForm.fallback_source_id === s.id ? "selected" : ""}>${esc(s.name)}</option>`).join("");
+    campSel.innerHTML = `<option value="">— None —</option>` + campaigns.map((c) => `<option value="${c.id}" ${curForm.campaign_id === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("");
+    const syncMode = () => {
+      const locked = srcModeSel.value === "locked";
+      srcSel.disabled = !locked;
+      document.getElementById("sSrcLbl").textContent = locked ? "Locked Source (every submission gets this)" : "Locked Source (auto-detect mode active)";
+    };
+    syncMode();
+    srcModeSel.onchange = () => { curForm.source_mode = srcModeSel.value; syncMode(); };
+    srcSel.onchange = () => { curForm.source_id = srcSel.value || null; };
+    fbSel.onchange = () => { curForm.fallback_source_id = fbSel.value || null; };
+    campSel.onchange = () => { curForm.campaign_id = campSel.value || null; };
   }
 
   function renderPreview() {
     const box = document.getElementById("livePreviewBox");
     box.innerHTML = `
-      <h2 style="font-size:20px;font-weight:800;margin-bottom:4px">${esc(curForm.name)}</h2>
-      <p style="font-size:13px;color:var(--text-2);margin-bottom:16px">${esc(curForm.description || "")}</p>
-      ${curForm.settings.steps.map((s, si) => `
-        <div style="margin-bottom:18px">
-          ${curForm.settings.steps.length > 1 ? `<div style="font-size:11px;font-weight:800;text-transform:uppercase;color:var(--primary);margin-bottom:8px">Step ${si + 1} · ${esc(s.title)}</div>` : ""}
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
-            ${(s.fields || []).map((f) => {
-              if (f.type === "divider") return `<hr style="grid-column:span 2;border:none;border-top:1px solid var(--border)">`;
-              if (f.type === "heading") return `<div style="grid-column:span 2"><h3 style="font-size:15px;font-weight:800">${esc(f.label)}</h3>${f.ph ? `<p style="font-size:12px;color:var(--text-muted)">${esc(f.ph)}</p>` : ""}</div>`;
-              return `<div style="grid-column:${f.width === "half" ? "span 1" : "span 2"}"><label class="lbl">${esc(f.label)} ${f.required ? "<span style='color:var(--danger)'>*</span>" : ""}</label>${
-                f.type === "textarea" ? `<textarea class="inp" placeholder="${esc(f.ph || "")}"></textarea>` :
-                f.type === "select" ? `<select class="inp">${(f.opts || []).map((o) => `<option>${esc(o)}</option>`).join("")}</select>` :
-                f.type === "rating" ? `<div style="font-size:20px;letter-spacing:3px">☆☆☆☆☆</div>` :
-                f.type === "checkbox" ? `<label class="check" style="margin:4px 0"><input type="checkbox"> ${esc((f.opts && f.opts[0]) || f.label)}</label>` :
-                `<input class="inp" type="${f.type}" placeholder="${esc(f.ph || "")}">`
-              }</div>`;
-            }).join("")}
-          </div>
-        </div>`).join("")}
-      <button class="btn btn-p" onclick="NexusUI.toast('Preview valid! Publish to capture live leads.')">${esc(curForm.settings.btnText || "Submit")}</button>`;
+      <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:16px">
+        <div style="font-size:11px;font-weight:800;text-transform:uppercase;color:var(--primary);margin-bottom:8px">Simulate URL parameters</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <input class="inp" id="simUtmSrc" placeholder="utm_source (e.g. google_ads)">
+          <input class="inp" id="simUtmCamp" placeholder="utm_campaign (e.g. q4_launch)">
+        </div>
+        <div id="simResolved" style="font-size:12px;margin-top:8px;color:var(--text-muted)"></div>
+      </div>
+      <form id="pvRealForm">
+        <h2 style="font-size:20px;font-weight:800;margin-bottom:4px">${esc(curForm.name)}</h2>
+        <p style="font-size:13px;color:var(--text-2);margin-bottom:16px">${esc(curForm.description || "")}</p>
+        ${curForm.settings.steps.map((s, si) => `
+          <div style="margin-bottom:18px">
+            ${curForm.settings.steps.length > 1 ? `<div style="font-size:11px;font-weight:800;text-transform:uppercase;color:var(--primary);margin-bottom:8px">Step ${si + 1} · ${esc(s.title)}</div>` : ""}
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+              ${(s.fields || []).map((f) => {
+                if (f.type === "divider") return `<hr style="grid-column:span 2;border:none;border-top:1px solid var(--border)">`;
+                if (f.type === "heading") return `<div style="grid-column:span 2"><h3 style="font-size:15px;font-weight:800">${esc(f.label)}</h3>${f.ph ? `<p style="font-size:12px;color:var(--text-muted)">${esc(f.ph)}</p>` : ""}</div>`;
+                return `<div style="grid-column:${f.width === "half" ? "span 1" : "span 2"}"><label class="lbl">${esc(f.label)} ${f.required ? "<span style='color:var(--danger)'>*</span>" : ""}</label>${
+                  f.type === "textarea" ? `<textarea class="inp" name="${f.id}" placeholder="${esc(f.ph || "")}"></textarea>` :
+                  f.type === "select" ? `<select class="inp" name="${f.id}">${(f.opts || []).map((o) => `<option>${esc(o)}</option>`).join("")}</select>` :
+                  f.type === "rating" ? `<input class="inp" type="number" min="1" max="5" name="${f.id}" placeholder="1-5">` :
+                  f.type === "checkbox" ? `<label class="check" style="margin:4px 0"><input type="checkbox" name="${f.id}"> ${esc((f.opts && f.opts[0]) || f.label)}</label>` :
+                  `<input class="inp" type="${f.type}" name="${f.id}" placeholder="${esc(f.ph || "")}">`
+                }</div>`;
+              }).join("")}
+            </div>
+          </div>`).join("")}
+        <button class="btn btn-p" type="submit" id="pvSubBtn">${esc(curForm.settings.btnText || "Submit")}</button>
+      </form>`;
+
+    const updateSim = () => {
+      const us = document.getElementById("simUtmSrc").value.trim();
+      const uc = document.getElementById("simUtmCamp").value.trim();
+      const r = NexusSources.resolveFormAttribution(curForm, us, uc, sources, campaigns);
+      document.getElementById("simResolved").innerHTML = `Mode: <b>${curForm.source_mode === "locked" ? "Locked (ignores UTMs)" : "Auto-detect"}</b> → Source: ${NexusSources.badgeHtml(r.source)} ${r.campaign ? `· Campaign: <span class="badge b-purple">${esc(r.campaign.name)}</span>` : ""}`;
+      return r;
+    };
+    document.getElementById("simUtmSrc").oninput = updateSim;
+    document.getElementById("simUtmCamp").oninput = updateSim;
+    updateSim();
+
+    document.getElementById("pvRealForm").onsubmit = async (e) => {
+      e.preventDefault();
+      if (!curForm.id) return toast("Save the form first before submitting a preview deal.", "err");
+      const btn = document.getElementById("pvSubBtn");
+      setBtnLoading(btn, true, "Submitting...");
+      const fd = new FormData(e.target);
+      const attr = updateSim();
+      const payload = { _meta: {} };
+      let name = "Preview Lead", phone = "", email = "", company = "", country = "", amount = 0, notes = "";
+      getAllFields().forEach((f) => {
+        if (f.type === "heading" || f.type === "divider") return;
+        const v = String(fd.get(f.id) || "").trim();
+        payload[f.id] = v;
+        if (f.crm === "name" && v) name = v;
+        if (f.crm === "phone") phone = v;
+        if (f.crm === "email") email = v;
+        if (f.crm === "company") company = v;
+        if (f.crm === "country") country = v.toUpperCase();
+        if (f.crm === "amount") amount = Number(v || 0);
+        if (f.crm === "notes") notes = v;
+      });
+      payload._meta = { name, phone, email, company, country, amount, notes, utm_source: document.getElementById("simUtmSrc").value.trim(), utm_campaign: document.getElementById("simUtmCamp").value.trim() };
+      try {
+        let stageId = curForm.stage_id;
+        if (!stageId && curForm.pipeline_id) {
+          const pSts = stages.filter((s) => s.pipeline_id === curForm.pipeline_id).sort((a, b) => (a.position || 0) - (b.position || 0));
+          stageId = (pSts.find((s) => (s.stage_type || "open") === "open") || pSts[0])?.id || null;
+        }
+        const lead = await NexoraDB.createLead(cid, {
+          product_id: curForm.product_id, pipeline_id: curForm.pipeline_id || null, stage_id: stageId,
+          form_id: curForm.id, name, phone, email, company, country, deal_value: amount, notes,
+          source_id: attr.source?.id || null, source: attr.source?.name || "Unknown",
+          campaign_id: attr.campaign?.id || null
+        });
+        await NexoraDB.saveFormSubmission(cid, { form_id: curForm.id, lead_id: lead?.id || null, payload });
+        if (lead?.id && curForm.pipeline_id) {
+          await NexusAssignment.assignAndLog(cid, lead, { formId: curForm.id, source: lead.source, sourceId: lead.source_id, campaignId: lead.campaign_id, value: amount, country });
+        }
+        await NexoraDB.addActivity(cid, lead?.id || null, "form", `Preview submission on <b>${esc(curForm.name)}</b> → source <b>${esc(attr.source?.name || "Unknown")}</b>`);
+        fetch("/api/trigger-workflow", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ companyId: cid, triggerType: "form_submitted", productId: curForm.product_id, formId: curForm.id, sourceId: attr.source?.id || null, campaignId: attr.campaign?.id || null, formData: { [curForm.id]: payload }, leadId: lead?.id || null, leadName: name })
+        }).catch(() => {});
+        toast(`Deal created with source "${attr.source?.name || "Unknown"}"! Check Pipeline.`);
+        e.target.reset();
+      } catch (err) { toast(err.message, "err"); }
+      setBtnLoading(btn, false);
+    };
   }
 
   async function renderSubs() {
@@ -515,7 +618,9 @@
       const saved = await NexoraDB.saveForm(cid, {
         id: curForm.id, product_id: curForm.product_id, pipeline_id: curForm.pipeline_id, stage_id: curForm.stage_id,
         name: curForm.name, description: curForm.description, status: curForm.status,
-        fields: getAllFields(), settings: curForm.settings
+        fields: getAllFields(), settings: curForm.settings,
+        source_mode: curForm.source_mode || "auto", source_id: curForm.source_id || null,
+        fallback_source_id: curForm.fallback_source_id || null, campaign_id: curForm.campaign_id || null
       });
       if (saved) curForm.id = saved.id;
       forms = await NexoraDB.fetchForms(cid);

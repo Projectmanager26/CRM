@@ -80,13 +80,14 @@
         <div class="ff"><label>Graph API Version</label><input class="input" id="wVer" value="${esc(settings.wp_api_version || "v27.0")}"></div>
         <div class="ff"><label>Webhook Verify Token</label><input class="input" id="wVerify" value="${esc(settings.wp_verify_token || "nexora_verify_123")}"></div>
         <div class="ff full"><label>Permanent System User Access Token</label><input class="input" type="password" id="wTok" value="${esc(settings.wp_access_token || "")}"></div>
+        <div class="ff full"><label class="check" style="margin:0"><input type="checkbox" id="wAutoLead" ${settings.auto_create_lead_on_wa === true ? "checked" : ""}> Auto-create pipeline lead on new WhatsApp message (keep OFF so new contacts stay in Inquiries until manually converted)</label></div>
         <div class="ff full"><div class="hint">Meta Webhook URL: <code>${location.origin}/api/whatsapp-webhook?company_id=${companyId}</code></div></div>
         <div class="ff full"><div class="row"><button type="submit" class="btn success">Save Meta WABA</button><button type="button" class="btn" id="btnTestWaba">Test Connection</button></div></div>
       </form>
     </div></div>`;
     document.getElementById("wForm").onsubmit = async (e) => {
       e.preventDefault();
-      await NexoraDB.saveSettings(companyId, { wp_waba_id: document.getElementById("wId").value.replace(/[^0-9]/g, ""), wp_phone_id: document.getElementById("wPhone").value.replace(/[^0-9]/g, ""), wp_provider: "meta_cloud", wp_api_version: document.getElementById("wVer").value.trim(), wp_verify_token: document.getElementById("wVerify").value.trim(), wp_access_token: document.getElementById("wTok").value.trim() });
+      await NexoraDB.saveSettings(companyId, { wp_waba_id: document.getElementById("wId").value.replace(/[^0-9]/g, ""), wp_phone_id: document.getElementById("wPhone").value.replace(/[^0-9]/g, ""), wp_provider: "meta_cloud", wp_api_version: document.getElementById("wVer").value.trim(), wp_verify_token: document.getElementById("wVerify").value.trim(), wp_access_token: document.getElementById("wTok").value.trim(), auto_create_lead_on_wa: document.getElementById("wAutoLead").checked });
       toast("Meta WABA settings saved!"); load();
     };
     document.getElementById("btnTestWaba").onclick = async () => {

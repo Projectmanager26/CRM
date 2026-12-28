@@ -20,7 +20,8 @@ module.exports = async function handler(req, res) {
     if (lead?.id) {
       await sbPost("nexora_messages", { company_id: cid, lead_id: lead.id, channel: "email", channel_label: "Email", direction: "inbound", recipient: fromEmail, subject, body: textBody, status: "received" });
       await createNotification(cid, { icon: "fa-envelope", color: "#ea4335", text: `<b>${fromName}</b>: ${subject}` });
-      const wfs = await sbGet(`nexora_workflows?company_id=eq.${cid}&trigger_type=eq.on_message&active=eq.true`);
+      const allWfs = await sbGet(`nexora_workflows?company_id=eq.${cid}&active=eq.true`);
+      const wfs = allWfs.filter((w) => ["on_message", "inbound_msg", "email_received"].includes(w.trigger_type));
       for (const wf of wfs) {
         const run = await sbPost("nexora_workflow_runs", { company_id: cid, workflow_id: wf.id, lead_id: lead.id, lead_name: lead.name, workflow_name: wf.name, current_step: 0, status: "waiting", next_run_at: new Date().toISOString(), logs: [`Email: ${subject}`] });
         if (run?.id) await executeDueWorkflows({ runId: run.id, incomingText: `${subject}: ${textBody}` });

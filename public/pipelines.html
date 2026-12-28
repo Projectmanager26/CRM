@@ -26,16 +26,18 @@
   const { esc, money, initials, icon, toast, openModal, closeModal, lockedState } = NexusUI;
 
   const urlParams = new URLSearchParams(location.search);
-  let products = [], pipelines = [], stages = [], leads = [], users = [];
+  let products = [], pipelines = [], stages = [], leads = [], users = [], sources = [], campaigns = [];
   let selProdId = urlParams.get("product") || null, selPipeId = null;
 
   async function load() {
-    [products, pipelines, stages, leads, users] = await Promise.all([
+    [products, pipelines, stages, leads, users, sources, campaigns] = await Promise.all([
       NexoraDB.fetchProducts(companyId),
       NexoraDB.fetchPipelines(companyId),
       NexoraDB.fetchStages(companyId),
       NexoraDB.fetchLeads(companyId),
-      NexoraDB.fetchUsers(companyId)
+      NexoraDB.fetchUsers(companyId),
+      NexoraDB.fetchSources(companyId),
+      NexoraDB.fetchMarketingCampaigns(companyId)
     ]);
     if (!selProdId || !products.some((p) => p.id === selProdId)) selProdId = products[0]?.id || null;
     const pp = pipelines.filter((p) => p.product_id === selProdId || !p.product_id);
@@ -93,11 +95,14 @@
             ${ds.map((d) => {
               const ow = users.find((u) => u.id === d.owner_id);
               const ownerName = ow?.name || d.assigned_name || "Unassigned";
+              const srcObj = sources.find((s) => s.id === d.source_id) || NexusSources.resolveSource(d.source, sources).source;
+              const campObj = campaigns.find((c) => c.id === d.campaign_id);
               return `<div class="deal-card" draggable="true" data-id="${d.id}">
                 <div class="t">${esc(d.name)}</div>
                 <div class="v">${money(d.deal_value)}</div>
+                <div class="row" style="gap:4px;margin-bottom:6px">${NexusSources.badgeHtml(srcObj, d.source || "Unknown")}${campObj ? `<span class="badge b-gray" style="font-size:10px">${esc(campObj.name)}</span>` : ""}</div>
                 <div class="m">${icon("users")} ${esc(d.company || d.phone || d.email || "—")}</div>
-                <div class="m"><span class="avatar" style="width:18px;height:18px;font-size:8px">${esc(initials(ownerName))}</span> ${esc(ownerName)}<span style="margin-left:auto">${esc(d.source || "")}</span></div>
+                <div class="m"><span class="avatar" style="width:18px;height:18px;font-size:8px">${esc(initials(ownerName))}</span> ${esc(ownerName)}</div>
               </div>`;
             }).join("")}
             <button class="add-deal" data-add-stage="${st.id}">+ Add deal</button>
@@ -131,8 +136,14 @@
         await NexoraDB.addActivity(companyId, d.id, "stage", `Deal <b>${esc(d.name)}</b> moved to <b>${esc(st?.name || "")}</b>`);
         fetch("/api/trigger-workflow", {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ companyId, triggerType: "stage_change", productId: selProdId, leadId: d.id, leadName: d.name, stageId: col.dataset.stage, stageName: st?.name || "" })
+          body: JSON.stringify({ companyId, triggerType: "stage_change", productId: selProdId, sourceId: d.source_id, campaignId: d.campaign_id, leadId: d.id, leadName: d.name, stageId: col.dataset.stage, stageName: st?.name || "", stageType: st?.stage_type || "open" })
         }).catch(() => {});
+        if (st?.stage_type === "won" || st?.stage_type === "lost") {
+          fetch("/api/trigger-workflow", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ companyId, triggerType: st.stage_type === "won" ? "deal_won" : "deal_lost", productId: selProdId, sourceId: d.source_id, campaignId: d.campaign_id, leadId: d.id, leadName: d.name, stageId: col.dataset.stage, stageName: st?.name || "" })
+          }).catch(() => {});
+        }
         toast(`Moved to ${st?.name || "stage"}`);
         load();
       });
@@ -164,9 +175,10 @@
           <label class="field"><span>Owner</span><select class="select" id="df_owner"><option value="">${isEdit ? "Unassigned" : "Auto-assign (use rules)"}</option>${users.map((u) => `<option value="${u.id}" ${d.owner_id === u.id ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select></label>
         </div>
         <div class="grid g2">
-          <label class="field"><span>Source</span><select class="select" id="df_src">${["Website","Referral","WhatsApp","Email","Ads","Event","Form","Manual"].map((s) => `<option ${d.source === s ? "selected" : ""}>${s}</option>`).join("")}</select></label>
-          <label class="field"><span>Country</span><input class="input" id="df_country" value="${esc(d.country || "")}" placeholder="IN / US / GB"></label>
-        </div>`,
+          <label class="field"><span>Source</span><select class="select" id="df_src">${sources.filter((s) => s.active !== false || s.id === d.source_id).map((s) => `<option value="${s.id}" data-name="${esc(s.name)}" ${(d.source_id === s.id || (!d.source_id && String(d.source || "").toLowerCase() === s.name.toLowerCase())) ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></label>
+          <label class="field"><span>Campaign (optional)</span><select class="select" id="df_camp"><option value="">— None —</option>${campaigns.map((c) => `<option value="${c.id}" ${d.campaign_id === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>
+        </div>
+        <label class="field"><span>Country</span><input class="input" id="df_country" value="${esc(d.country || "")}" placeholder="IN / US / GB"></label>`,
       footer: `${isEdit ? `<button class="btn danger" id="df_del">${icon("trash")} Delete</button><div style="flex:1"></div>` : ""}
         <button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" id="df_save">${isEdit ? "Save changes" : "Create deal"}</button>`,
       onMount: () => {
@@ -174,6 +186,9 @@
         document.getElementById("df_save").onclick = async () => {
           const ownerId = document.getElementById("df_owner").value || null;
           const ownerObj = users.find((u) => u.id === ownerId);
+          const srcSel = document.getElementById("df_src");
+          const srcOpt = srcSel.selectedOptions[0];
+          const campId = document.getElementById("df_camp").value || null;
           const draft = {
             product_id: selProdId, product_name: prod?.name || "", pipeline_id: pipe.id,
             stage_id: document.getElementById("df_stage").value,
@@ -184,7 +199,9 @@
             email: document.getElementById("df_email").value.trim(),
             company: document.getElementById("df_company").value.trim(),
             country: document.getElementById("df_country").value.trim().toUpperCase(),
-            source: document.getElementById("df_src").value
+            source_id: srcSel.value || null,
+            source: srcOpt?.dataset?.name || "Unknown",
+            campaign_id: campId
           };
           const err = NexusValidators.deal(draft, pipelines, stages);
           if (err) { toast(err, "err"); return; }

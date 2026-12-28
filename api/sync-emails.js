@@ -1,5 +1,6 @@
 const { ImapFlow } = require("imapflow");
 const { sbGet, sbPost, fetchCompanySettings, createNotification, isBlockedContact } = require("./_db");
+const { executeDueWorkflows } = require("./run-workflows");
 
 function extractText(rawBuf) {
   const raw = rawBuf ? rawBuf.toString("utf8") : "";
@@ -44,6 +45,11 @@ module.exports = async function handler(req, res) {
             if (lead?.id) {
               await sbPost("nexora_messages", { company_id: companyId, lead_id: lead.id, channel: "email", channel_label: user, direction: "inbound", recipient: fromEmail, subject, body: textBody, status: "received", external_id: extId });
               await createNotification(companyId, { icon: "fa-envelope", color: "#ea4335", text: `<b>${fromName}</b>: ${subject}` });
+              const allWfs = await sbGet(`nexora_workflows?company_id=eq.${companyId}&active=eq.true`);
+              for (const wf of allWfs.filter((w) => ["on_message", "inbound_msg", "email_received"].includes(w.trigger_type))) {
+                const run = await sbPost("nexora_workflow_runs", { company_id: companyId, workflow_id: wf.id, lead_id: lead.id, lead_name: lead.name, workflow_name: wf.name, current_step: 0, status: "waiting", next_run_at: new Date().toISOString(), logs: [`Gmail Sync: ${subject}`] });
+                if (run?.id) await executeDueWorkflows({ runId: run.id, incomingText: `${subject}: ${textBody}` });
+              }
               synced++;
             }
           }

@@ -191,17 +191,104 @@ async function sendEmailMessage({ companyId, to, subject, body }) {
   return { ok: true, status: 200, messageId: info.messageId };
 }
 
-async function generateAiReply({ companyId, channel = "whatsapp", lead = {}, inquiryId = null, customerMessage = "", dynamicVars = {} }) {
+function normalizeContactKey(channel, value) {
+  if (!value) return "";
+  return channel === "email"
+    ? String(value).trim().toLowerCase()
+    : String(value).replace(/[^0-9]/g, "");
+}
+
+async function fetchAiMemory(companyId, channel, contactValue) {
+  const key = normalizeContactKey(channel, contactValue);
+  if (!companyId || !key) return null;
+  const rows = await sbGet(
+    `nexora_ai_memories?company_id=eq.${encodeURIComponent(companyId)}&channel=eq.${encodeURIComponent(channel)}&contact_key=eq.${encodeURIComponent(key)}&limit=1`
+  );
+  return rows[0] || null;
+}
+
+async function upsertAiMemory(companyId, { channel = "whatsapp", contactKey, leadId = null, inquiryId = null, summary = "", facts = {}, lastUserMessage = "", lastAiReply = "", turnCount = 1 }) {
+  const key = normalizeContactKey(channel, contactKey);
+  if (!companyId || !key) return null;
+  const existing = await fetchAiMemory(companyId, channel, key);
+  const payload = {
+    company_id: companyId,
+    channel,
+    contact_key: key,
+    lead_id: leadId || existing?.lead_id || null,
+    inquiry_id: inquiryId || existing?.inquiry_id || null,
+    summary: summary || existing?.summary || "",
+    facts: { ...(existing?.facts || {}), ...(facts || {}) },
+    last_user_message: lastUserMessage || existing?.last_user_message || "",
+    last_ai_reply: lastAiReply || existing?.last_ai_reply || "",
+    turn_count: Math.max(Number(turnCount || 0), Number(existing?.turn_count || 0)),
+    updated_at: new Date().toISOString()
+  };
+  if (existing?.id) {
+    return sbPatch(`nexora_ai_memories?id=eq.${encodeURIComponent(existing.id)}`, payload);
+  }
+  return sbPost("nexora_ai_memories", payload);
+}
+
+async function callLlm({ provider, apiKey, model, sys, usr, temperature = 0.4 }) {
+  if (provider === "openai") {
+    const r = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ model, messages: [{ role: "system", content: sys }, { role: "user", content: usr }], temperature })
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) return { ok: false, status: r.status, error: d?.error?.message || "OpenAI error" };
+    return { ok: true, status: 200, text: d.choices?.[0]?.message?.content?.trim() || "" };
+  }
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ systemInstruction: { parts: [{ text: sys }] }, contents: [{ role: "user", parts: [{ text: usr }] }] })
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) return { ok: false, status: r.status, error: d?.error?.message || "Gemini error" };
+  return { ok: true, status: 200, text: d.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "" };
+}
+
+async function refreshMemoryWithLlm({ provider, apiKey, model, existingMem, customerMessage, aiReply }) {
+  const prevSummary = existingMem?.summary || "";
+  const prevFacts = existingMem?.facts || {};
+  const sys = `You maintain isolated CRM memory for ONE specific customer chat. Output ONLY valid JSON (no markdown fences): {"summary":"2-3 sentence rolling summary of everything important learned about this customer and what was agreed/asked","facts":{"intent":"","preferred_product":"","budget":"","timeline":"","city":"","language":"","objections":"","custom_notes":""}}. Keep previously known facts unless updated.`;
+  const usr = `Previous summary: ${prevSummary || "None"}\nPrevious facts: ${JSON.stringify(prevFacts)}\nLatest Customer Message: ${customerMessage || ""}\nLatest Assistant Reply: ${aiReply || ""}`;
+  const out = await callLlm({ provider, apiKey, model, sys, usr, temperature: 0.1 });
+  if (!out.ok || !out.text) return null;
+  try {
+    const clean = out.text.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
+    const parsed = JSON.parse(clean);
+    return {
+      summary: String(parsed.summary || prevSummary).slice(0, 1200),
+      facts: (parsed.facts && typeof parsed.facts === "object") ? parsed.facts : prevFacts
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function generateAiReply({ companyId, channel = "whatsapp", lead = {}, inquiryId = null, contactPhone = "", customerMessage = "", dynamicVars = {}, saveMemory = true }) {
   const s = await fetchCompanySettings(companyId);
   const provider = String(s?.ai_provider || "gemini").trim();
   const apiKey = String(s?.ai_api_key || "").trim();
   const model = String(s?.ai_model || (provider === "openai" ? "gpt-4o-mini" : "gemini-3.5-flash-lite")).trim();
   if (!apiKey) return { ok: false, status: 400, error: "AI API Key not set in Settings -> AI Setup." };
 
+  const contactKey = channel === "email"
+    ? normalizeContactKey("email", lead?.email || "")
+    : normalizeContactKey("whatsapp", contactPhone || lead?.phone || "");
+
+  // Isolated per-contact memory lookup
+  const mem = contactKey ? await fetchAiMemory(companyId, channel, contactKey) : null;
+
+  // Strictly scoped message history by BOTH contact AND channel (14 recent turns)
   let historyText = "";
   const filterKey = lead?.id ? `lead_id=eq.${encodeURIComponent(lead.id)}` : inquiryId ? `inquiry_id=eq.${encodeURIComponent(inquiryId)}` : null;
   if (filterKey) {
-    const recent = await sbGet(`nexora_messages?${filterKey}&order=created_at.desc&limit=6`);
+    const recent = await sbGet(`nexora_messages?${filterKey}&channel=eq.${encodeURIComponent(channel)}&order=created_at.desc&limit=14`);
     historyText = recent.reverse().map((m) => `${m.direction === "inbound" ? "Customer" : "Assistant"}: ${m.body}`).join("\n");
   }
 
@@ -210,30 +297,41 @@ async function generateAiReply({ companyId, channel = "whatsapp", lead = {}, inq
     ? products.map((p, i) => `${i + 1}) ${p.name} (${p.category || "General"}) - ₹${Number(p.price || 0).toLocaleString("en-IN")}${p.description ? ": " + p.description : ""}`).join("\n")
     : "No products listed yet.";
 
+  const memoryBlock = mem && (mem.summary || Object.keys(mem.facts || {}).length)
+    ? `Dedicated ${channel.toUpperCase()} Memory for THIS contact ONLY:\n- Summary: ${mem.summary || "None"}\n- Facts: ${JSON.stringify(mem.facts || {})}\n- Total prior turns: ${mem.turn_count || 0}`
+    : `Dedicated ${channel.toUpperCase()} Memory: First conversation with this contact.`;
+
   const sys = `You are the AI CRM Assistant for ${s?.ai_business_name || "NexusCRM"}. Channel: ${channel.toUpperCase()}. Tone: ${s?.ai_tone || "Helpful and concise"}.
+${memoryBlock}
 Listed Products & Pricing (ALWAYS reference accurately when asked):
 ${productCatalogText}
 Additional Knowledge Base: ${s?.ai_knowledge_base || ""}
 Variables: ${JSON.stringify(dynamicVars)}
 Lead: ${lead.name || "Customer"}, Product Interest: ${lead.product_name || "General"}.
-Keep WhatsApp replies concise (1-3 sentences, plain text) and directly answer the customer's question.`;
+Use this contact's memory to stay consistent, remember prior answers, and never ask again for details already known. Keep WhatsApp replies concise (1-3 sentences, plain text) and directly answer the customer's question.`;
 
-  const usr = [historyText ? `Recent chat history:\n${historyText}` : "", customerMessage ? `Customer wrote: "${customerMessage}". Reply directly.` : `Write a personalized ${channel} follow-up for ${lead.name || "this lead"}.`].filter(Boolean).join("\n\n");
+  const usr = [historyText ? `Recent ${channel} chat history (this contact only):\n${historyText}` : "", customerMessage ? `Customer wrote: "${customerMessage}". Reply directly.` : `Write a personalized ${channel} follow-up for ${lead.name || "this lead"}.`].filter(Boolean).join("\n\n");
 
-  if (provider === "openai") {
-    const r = await fetch("https://api.openai.com/v1/chat/completions", { method: "POST", headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" }, body: JSON.stringify({ model, messages: [{ role: "system", content: sys }, { role: "user", content: usr }], temperature: 0.4 }) });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) return { ok: false, status: r.status, error: d?.error?.message || "OpenAI error" };
-    return { ok: true, status: 200, reply: d.choices?.[0]?.message?.content?.trim() || "" };
+  const out = await callLlm({ provider, apiKey, model, sys, usr, temperature: 0.4 });
+  if (!out.ok) return out;
+
+  const reply = out.text;
+  if (saveMemory && contactKey && (customerMessage || reply)) {
+    const refreshed = await refreshMemoryWithLlm({ provider, apiKey, model, existingMem: mem, customerMessage, aiReply: reply }).catch(() => null);
+    await upsertAiMemory(companyId, {
+      channel,
+      contactKey,
+      leadId: lead?.id || null,
+      inquiryId: inquiryId || null,
+      summary: refreshed?.summary || (mem?.summary ? `${mem.summary} | Latest: ${customerMessage.slice(0, 120)}` : customerMessage.slice(0, 200)),
+      facts: refreshed?.facts || mem?.facts || {},
+      lastUserMessage: customerMessage || "",
+      lastAiReply: reply,
+      turnCount: Number(mem?.turn_count || 0) + 1
+    }).catch(() => {});
   }
 
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ systemInstruction: { parts: [{ text: sys }] }, contents: [{ role: "user", parts: [{ text: usr }] }] })
-  });
-  const d = await r.json().catch(() => ({}));
-  if (!r.ok) return { ok: false, status: r.status, error: d?.error?.message || "Gemini error" };
-  return { ok: true, status: 200, reply: d.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "" };
+  return { ok: true, status: 200, reply, memoryUsed: Boolean(mem?.summary || Object.keys(mem?.facts || {}).length) };
 }
 
 async function createNotification(companyId, { icon = "fa-bell", color = "#6366f1", text }) {
@@ -252,6 +350,7 @@ async function isBlockedContact(companyId, channel, value) {
 
 module.exports = {
   isBlockedContact,
+  normalizeContactKey, fetchAiMemory, upsertAiMemory,
   getSupabaseEnv, sbHeaders, sbGetDetailed, sbGet, sbPost, sbPatch, sbDelete,
   fetchCompanySettings, resolveWabaConfig,
   sendWhatsAppMessage, sendEmailMessage, generateAiReply, createNotification

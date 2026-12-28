@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>NexusCRM · Campaigns</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,600;14..32,700;14..32,800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/styles.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+<div class="app">
+  <aside id="appSidebar"></aside>
+  <div class="main">
+    <header id="appTopbar"></header>
+    <main class="page">
+      <div class="page-head">
+        <div>
+          <h1>Attribution Campaigns</h1>
+          <p>Group lead sources, track UTM campaigns, budgets, leads, won deals & revenue. (Email campaigns remain under Mail.)</p>
+        </div>
+        <button class="btn primary" id="btnNewCamp"></button>
+      </div>
+      <div id="campsRoot"></div>
+    </main>
+  </div>
+</div>
+<script src="js/config.js"></script>
+<script src="js/db.js"></script>
+<script src="js/engines.js"></script>
+<script src="js/layout.js"></script>
+<script>
+(async () => {
+  const { companyId } = await NexusUI.bootPage("campaigns", "Campaigns");
+  if (!companyId) return;
+  const { esc, money, icon, toast, openModal, closeModal } = NexusUI;
+  document.getElementById("btnNewCamp").innerHTML = `${icon("plus")} New campaign`;
+
+  let campaigns = [], sources = [], leads = [], stages = [];
+
+  async function load() {
+    [campaigns, sources, leads, stages] = await Promise.all([
+      NexoraDB.fetchMarketingCampaigns(companyId),
+      NexoraDB.fetchSources(companyId),
+      NexoraDB.fetchLeads(companyId),
+      NexoraDB.fetchStages(companyId)
+    ]);
+    render();
+  }
+
+  function render() {
+    const root = document.getElementById("campsRoot");
+    if (!campaigns.length) {
+      root.innerHTML = `<div class="locked"><h3>No campaigns yet</h3><p>Create an attribution campaign to group multi-source ads and measure ROI.</p><button class="btn primary" id="btnFirst">${icon("plus")} Create campaign</button></div>`;
+      document.getElementById("btnFirst").onclick = () => openCampModal(null);
+      return;
+    }
+    const stMap = new Map(stages.map((s) => [s.id, s]));
+    const srcMap = new Map(sources.map((s) => [s.id, s]));
+
+    root.innerHTML = `<div class="grid g3">${campaigns.map((c) => {
+      const cLeads = leads.filter((l) => !l.is_hidden && l.campaign_id === c.id);
+      const won = cLeads.filter((l) => stMap.get(l.stage_id)?.stage_type === "won");
+      const rev = won.reduce((sum, l) => sum + Number(l.deal_value || 0), 0);
+      const linked = (Array.isArray(c.source_ids) ? c.source_ids : []).map((id) => srcMap.get(id)).filter(Boolean);
+      return `<div class="card">
+        <div class="card-head">
+          <div><h3>${esc(c.name)}</h3><div class="sub">${c.utm_campaign ? `utm_campaign: ${esc(c.utm_campaign)}` : "No UTM tag"}</div></div>
+          <span class="badge ${c.status === "ACTIVE" ? "b-green" : "b-gray"}">${esc(c.status || "ACTIVE")}</span>
+        </div>
+        <div class="card-body">
+          <div class="row" style="gap:5px;margin-bottom:12px">
+            ${linked.length ? linked.map((s) => NexusSources.badgeHtml(s)).join("") : '<span class="hint" style="margin:0">No sources linked</span>'}
+          </div>
+          <div class="grid g3" style="gap:8px;margin-bottom:12px;text-align:center">
+            <div style="background:var(--surface-2);padding:8px;border-radius:8px"><div style="font-size:10px;color:var(--text-muted);font-weight:700">LEADS</div><div style="font-size:16px;font-weight:800">${cLeads.length}</div></div>
+            <div style="background:var(--surface-2);padding:8px;border-radius:8px"><div style="font-size:10px;color:var(--text-muted);font-weight:700">WON</div><div style="font-size:16px;font-weight:800;color:var(--success)">${won.length}</div></div>
+            <div style="background:var(--surface-2);padding:8px;border-radius:8px"><div style="font-size:10px;color:var(--text-muted);font-weight:700">REVENUE</div><div style="font-size:14px;font-weight:800">${money(rev)}</div></div>
+          </div>
+          <div style="font-size:11.5px;color:var(--text-muted);margin-bottom:12px">
+            Budget: <b>${money(c.budget || 0)}</b> · ${esc(c.start_date || "—")} → ${esc(c.end_date || "—")}
+          </div>
+          <div class="row">
+            <button class="btn sm" data-edit="${c.id}">${icon("edit")} Edit</button>
+            <button class="btn sm icon danger" style="margin-left:auto" data-del="${c.id}">${icon("trash")}</button>
+          </div>
+        </div>
+      </div>`;
+    }).join("")}</div>`;
+
+    root.querySelectorAll("[data-edit]").forEach((b) => { b.onclick = () => openCampModal(campaigns.find((x) => x.id === b.dataset.edit)); });
+    root.querySelectorAll("[data-del]").forEach((b) => {
+      b.onclick = async () => {
+        const c = campaigns.find((x) => x.id === b.dataset.del);
+        const refCnt = leads.filter((l) => l.campaign_id === c.id).length;
+        if (refCnt > 0) return toast(`Cannot delete "${c.name}": ${refCnt} deal(s) reference this campaign.`, "err");
+        if (!confirm(`Delete campaign "${c.name}"?`)) return;
+        await NexoraDB.deleteMarketingCampaign(c.id);
+        toast("Campaign deleted", "info"); load();
+      };
+    });
+  }
+
+  function openCampModal(existing) {
+    const isEdit = !!existing;
+    const c = existing || { name: "", source_ids: [], utm_campaign: "", start_date: "", end_date: "", budget: 0, status: "ACTIVE" };
+    const selIds = new Set(Array.isArray(c.source_ids) ? c.source_ids : []);
+    openModal({
+      title: isEdit ? "Edit campaign" : "New campaign",
+      width: 580,
+      body: `
+        <label class="field"><span>Campaign name <span class="req">*</span></span><input class="input" id="cf_name" value="${esc(c.name)}" placeholder="e.g. Q1 Google Search"></label>
+        <div class="grid g2">
+          <label class="field"><span>UTM campaign (utm_campaign)</span><input class="input" id="cf_utm" value="${esc(c.utm_campaign || "")}" placeholder="e.g. q1_search"></label>
+          <label class="field"><span>Status</span><select class="select" id="cf_status"><option ${c.status === "ACTIVE" ? "selected" : ""}>ACTIVE</option><option ${c.status === "PAUSED" ? "selected" : ""}>PAUSED</option><option ${c.status === "COMPLETED" ? "selected" : ""}>COMPLETED</option></select></label>
+        </div>
+        <div class="grid g3">
+          <label class="field"><span>Start date</span><input class="input" type="date" id="cf_start" value="${esc(c.start_date || "")}"></label>
+          <label class="field"><span>End date</span><input class="input" type="date" id="cf_end" value="${esc(c.end_date || "")}"></label>
+          <label class="field"><span>Budget</span><input class="input" type="number" id="cf_budget" value="${c.budget || 0}" min="0"></label>
+        </div>
+        <label class="field"><span>Sources (multi-select)</span>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:10px;background:var(--surface-2);border:1px solid var(--border);border-radius:8px;max-height:170px;overflow-y:auto">
+            ${sources.map((s) => `<label class="check" style="margin:0"><input type="checkbox" class="cf-src" value="${s.id}" ${selIds.has(s.id) ? "checked" : ""}> ${NexusSources.badgeHtml(s)}</label>`).join("")}
+          </div>
+        </label>`,
+      footer: `<button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" id="cf_save">${isEdit ? "Save changes" : "Create campaign"}</button>`,
+      onMount: (root) => {
+        root.querySelector("#cf_name").addEventListener("input", (e) => {
+          if (!isEdit && !root.querySelector("#cf_utm").dataset.touched) {
+            root.querySelector("#cf_utm").value = e.target.value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+          }
+        });
+        root.querySelector("#cf_utm").addEventListener("input", (e) => { e.target.dataset.touched = "1"; });
+        root.querySelector("#cf_save").onclick = async () => {
+          const draft = {
+            id: existing?.id,
+            name: root.querySelector("#cf_name").value.trim(),
+            utm_campaign: root.querySelector("#cf_utm").value.trim().toLowerCase().replace(/\s+/g, "_"),
+            status: root.querySelector("#cf_status").value,
+            start_date: root.querySelector("#cf_start").value || null,
+            end_date: root.querySelector("#cf_end").value || null,
+            budget: Number(root.querySelector("#cf_budget").value || 0),
+            source_ids: [...root.querySelectorAll(".cf-src:checked")].map((el) => el.value)
+          };
+          const err = NexusValidators.marketingCampaign(draft, campaigns);
+          if (err) return toast(err, "err");
+          try {
+            if (isEdit) { await NexoraDB.updateMarketingCampaign(existing.id, draft); toast("Campaign updated"); }
+            else { await NexoraDB.createMarketingCampaign(companyId, draft); await NexoraDB.addActivity(companyId, null, "campaign", `Campaign <b>${esc(draft.name)}</b> created`); toast("Campaign created"); }
+            closeModal(); load();
+          } catch (e) { toast(e.message, "err"); }
+        };
+      }
+    });
+  }
+
+  document.getElementById("btnNewCamp").onclick = () => openCampModal(null);
+  load();
+})();
+</script>
+</body>
+</html>

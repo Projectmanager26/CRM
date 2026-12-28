@@ -94,7 +94,7 @@
 
   async function load(force = false) {
     if (!cache || force) {
-      const [products, pipelines, stages, leads, forms, templates, rules, workflows, activities] = await Promise.all([
+      const [products, pipelines, stages, leads, forms, templates, rules, workflows, activities, sources, campaigns] = await Promise.all([
         NexoraDB.fetchProducts(companyId),
         NexoraDB.fetchPipelines(companyId),
         NexoraDB.fetchStages(companyId),
@@ -103,17 +103,20 @@
         NexoraDB.fetchTemplates(companyId),
         NexoraDB.fetchAssignmentRules(companyId),
         NexoraDB.fetchWorkflows(companyId),
-        NexoraDB.fetchActivities(companyId)
+        NexoraDB.fetchActivities(companyId),
+        NexoraDB.fetchSources(companyId),
+        NexoraDB.fetchMarketingCampaigns(companyId)
       ]);
-      cache = { products, pipelines, stages, leads: leads.filter((l) => !l.is_hidden), forms, templates, rules, workflows, activities };
+      cache = { products, pipelines, stages, leads: leads.filter((l) => !l.is_hidden), forms, templates, rules, workflows, activities, sources, campaigns };
     }
     render();
   }
 
   function render() {
-    const { products, pipelines, stages, leads, forms, templates, rules, workflows, activities } = cache;
+    const { products, pipelines, stages, leads, forms, templates, rules, workflows, activities, sources, campaigns } = cache;
     const stMap = new Map(stages.map((s) => [s.id, s]));
     const stType = (l) => stMap.get(l.stage_id)?.stage_type || "open";
+    const activeSources = sources.filter((s) => s.active !== false);
 
     const openVal = leads.filter((l) => stType(l) === "open").reduce((s, l) => s + Number(l.deal_value || 0), 0);
     const wonVal = leads.filter((l) => stType(l) === "won").reduce((s, l) => s + Number(l.deal_value || 0), 0);
@@ -131,14 +134,22 @@
       }).length);
     }
 
-    const srcMap = {};
-    leads.forEach((l) => { const k = l.source || "Direct"; srcMap[k] = (srcMap[k] || 0) + 1; });
-    const palette = ["#6366f1", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#3b82f6"];
-    const srcData = Object.entries(srcMap).map(([label, value], i) => ({ label, value, color: palette[i % palette.length] }));
+    // Group attribution report by source
+    const attrRows = sources.map((src) => {
+      const sLeads = leads.filter((l) => l.source_id === src.id || (!l.source_id && String(l.source || "").toLowerCase() === String(src.name || "").toLowerCase()));
+      const won = sLeads.filter((l) => stType(l) === "won");
+      const rev = won.reduce((s, l) => s + Number(l.deal_value || 0), 0);
+      const conv = sLeads.length ? Math.round((won.length / sLeads.length) * 100) : 0;
+      const campCnt = campaigns.filter((c) => Array.isArray(c.source_ids) && c.source_ids.includes(src.id)).length;
+      return { src, leads: sLeads.length, won: won.length, rev, conv, campCnt };
+    }).sort((a, b) => b.leads - a.leads);
+
+    const srcData = attrRows.filter((r) => r.leads > 0).map((r) => ({ label: r.src.name, value: r.leads, color: r.src.color || "#6366f1" }));
     if (!srcData.length) srcData.push({ label: "No Leads", value: 0, color: "#cbd5e1" });
 
     const steps = [
       { done: products.length > 0, label: "Add a product", desc: "Products anchor everything in your CRM.", count: products.length, href: "products.html" },
+      { done: sources.length > 1, label: "Set up sources", desc: "Track UTM attribution across channels.", count: activeSources.length, href: "sources.html" },
       { done: pipelines.length > 0, label: "Create a pipeline", desc: "Define open, won, and lost stages.", count: pipelines.length, href: "pipelines.html" },
       { done: forms.length > 0, label: "Build a form", desc: "Capture leads straight into a pipeline.", count: forms.length, href: "form-builder.html" },
       { done: templates.length > 0, label: "Create a template", desc: "Named-variable WhatsApp & email messages.", count: templates.length, href: "templates.html" },
@@ -159,7 +170,7 @@
         ${stat("Open Pipeline", money(openVal), `${leads.filter((l) => stType(l) === "open").length} active deals`, true, "pipeline", "var(--primary-soft)", "var(--primary)")}
         ${stat("Won Revenue", money(wonVal), `${wonCnt} closed won`, true, "chart", "var(--success-soft)", "var(--success)")}
         ${stat("Win Rate", winRate + "%", `${lostCnt} lost`, winRate >= 50, "check", "var(--info-soft)", "var(--info)")}
-        ${stat("Active Products", String(products.length), `${pipelines.length} pipelines`, true, "product", "var(--purple-soft)", "var(--purple)")}
+        ${stat("Active Sources", String(activeSources.length), `${campaigns.length} campaigns`, true, "source", "var(--purple-soft)", "var(--purple)")}
       </div>
 
       <div class="grid g2" style="margin-bottom:16px">
@@ -171,6 +182,14 @@
           <div class="card-head"><h3>Lead sources</h3><span class="sub">All active deals</span></div>
           <div class="card-body"><canvas id="chartSources" class="chart" style="height:220px"></canvas></div>
         </div>
+      </div>
+
+      <div class="card" style="margin-bottom:16px">
+        <div class="card-head"><h3>Lead attribution report</h3><a class="btn sm" href="sources.html">${icon("source")} Manage sources</a></div>
+        <div class="card-body" style="padding:0"><div class="tbl-wrap">
+          <table><thead><tr><th>Source</th><th>Leads</th><th>Won</th><th>Revenue</th><th>Conversion %</th><th>Campaigns</th></tr></thead>
+          <tbody>${attrRows.map((r) => `<tr><td>${NexusSources.badgeHtml(r.src)}</td><td class="tnum"><b>${r.leads}</b></td><td class="tnum">${r.won}</td><td class="tnum"><b>${money(r.rev)}</b></td><td class="tnum"><span class="badge ${r.conv >= 30 ? "b-green" : "b-blue"}">${r.conv}%</span></td><td class="tnum">${r.campCnt}</td></tr>`).join("") || '<tr><td colspan="6"><div class="empty">No sources yet.</div></td></tr>'}</tbody></table>
+        </div></div>
       </div>
 
       <div class="grid g2">

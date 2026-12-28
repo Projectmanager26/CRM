@@ -45,7 +45,11 @@ window.NexusIcons = (function () {
     download:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5M12 15V3"/>',
     upload:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5M12 3v12"/>',
     zap:'<path d="M13 2 3 14h9l-1 8 10-12h-9z"/>',
-    link:'<path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1.5-1.5"/>'
+    link:'<path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1.5-1.5"/>',
+    source:'<path d="M20.6 13.4 12 22l-9-9V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
+    campaign:'<path d="M3 11l18-5v12L3 13v-2z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/>',
+    import:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5M12 15V3"/>',
+    brain:'<path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44 2.5 2.5 0 0 1-2.96-3.08 3 3 0 0 1-.34-5.58 2.5 2.5 0 0 1 1.32-4.24 2.5 2.5 0 0 1 4.44-1.54z"/><path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-4.44-1.54z"/>'
   };
   return (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24">${ICONS[name] || ''}</svg>`;
 })();
@@ -172,8 +176,113 @@ window.NexusValidators = (function () {
       if (t === 'manual' && !r.config?.userId) return 'Select a user';
       if (t === 'territory' && !Object.keys(r.config?.territories || {}).length) return 'Define at least one territory mapping';
       return null;
+    },
+
+    source(s, allSources = []) {
+      const name = String(s.name || '').trim();
+      if (!name) return 'Source name is required';
+      const dup = allSources.some((x) => x.id !== s.id && String(x.name || '').trim().toLowerCase() === name.toLowerCase());
+      if (dup) return 'A source with this name already exists';
+      const utm = String(s.utm_value || '').trim().toLowerCase();
+      if (utm) {
+        const dupUtm = allSources.some((x) => x.id !== s.id && String(x.utm_value || '').trim().toLowerCase() === utm);
+        if (dupUtm) return 'A source with this UTM value already exists';
+      }
+      return null;
+    },
+
+    marketingCampaign(c, allCampaigns = []) {
+      const name = String(c.name || '').trim();
+      if (!name) return 'Campaign name is required';
+      const dup = allCampaigns.some((x) => x.id !== c.id && String(x.name || '').trim().toLowerCase() === name.toLowerCase());
+      if (dup) return 'A campaign with this name already exists';
+      if (c.budget != null && c.budget !== '' && Number(c.budget) < 0) return 'Budget cannot be negative';
+      if (c.start_date && c.end_date && c.end_date < c.start_date) return 'End date cannot be before start date';
+      return null;
     }
   };
+})();
+
+/* ============ SOURCES & ATTRIBUTION ENGINE ============ */
+window.NexusSources = (function () {
+  function getUnknown(sources = []) {
+    return sources.find((s) => s.is_system || String(s.name || '').toLowerCase() === 'unknown') || { id: null, name: 'Unknown', color: '#64748b', utm_value: 'unknown', is_system: true };
+  }
+
+  // Resolution priority: exact name -> UTM value -> fuzzy substring -> Unknown (flagged)
+  function resolveSource(raw, sources = [], fallbackId = null) {
+    const unknown = getUnknown(sources);
+    const fallback = (fallbackId && sources.find((s) => s.id === fallbackId)) || unknown;
+    const q = String(raw || '').trim().toLowerCase();
+    if (!q) return { source: fallback, resolved: false, method: 'empty' };
+
+    const active = sources.filter((s) => s.active !== false);
+    const pool = active.length ? active : sources;
+
+    // 1. Exact name
+    const byName = pool.find((s) => String(s.name || '').trim().toLowerCase() === q);
+    if (byName) return { source: byName, resolved: true, method: 'exact_name' };
+
+    // 2. Exact UTM value
+    const qSlug = q.replace(/[\s-]+/g, '_');
+    const byUtm = pool.find((s) => {
+      const u = String(s.utm_value || '').trim().toLowerCase();
+      return u && (u === q || u === qSlug);
+    });
+    if (byUtm) return { source: byUtm, resolved: true, method: 'utm' };
+
+    // 3. Fuzzy substring
+    const byFuzzy = pool.find((s) => {
+      if (s.is_system || String(s.name || '').toLowerCase() === 'unknown') return false;
+      const n = String(s.name || '').toLowerCase();
+      const u = String(s.utm_value || '').toLowerCase();
+      return (n && (n.includes(q) || q.includes(n))) || (u && (u.includes(qSlug) || qSlug.includes(u)));
+    });
+    if (byFuzzy) return { source: byFuzzy, resolved: true, method: 'fuzzy' };
+
+    return { source: fallback, resolved: false, method: 'unresolved' };
+  }
+
+  function resolveCampaign(raw, campaigns = []) {
+    const q = String(raw || '').trim().toLowerCase();
+    if (!q) return null;
+    const qSlug = q.replace(/[\s-]+/g, '_');
+    return campaigns.find((c) => String(c.utm_campaign || '').trim().toLowerCase() === q || String(c.utm_campaign || '').trim().toLowerCase() === qSlug)
+      || campaigns.find((c) => String(c.name || '').trim().toLowerCase() === q)
+      || campaigns.find((c) => String(c.name || '').toLowerCase().includes(q) || (c.utm_campaign && String(c.utm_campaign).toLowerCase().includes(qSlug)))
+      || null;
+  }
+
+  function resolveFormAttribution(form, utmSource, utmCampaign, sources = [], campaigns = []) {
+    const mode = form?.source_mode || 'auto';
+    let source = null, method = 'fallback';
+    if (mode === 'locked' && form?.source_id) {
+      source = sources.find((s) => s.id === form.source_id) || getUnknown(sources);
+      method = 'locked';
+    } else if (utmSource) {
+      const r = resolveSource(utmSource, sources, form?.fallback_source_id || null);
+      source = r.source;
+      method = r.resolved ? `utm:${r.method}` : 'fallback';
+    } else {
+      source = (form?.fallback_source_id && sources.find((s) => s.id === form.fallback_source_id))
+        || (form?.source_id && sources.find((s) => s.id === form.source_id))
+        || getUnknown(sources);
+      method = 'fallback';
+    }
+    const camp = (utmCampaign ? resolveCampaign(utmCampaign, campaigns) : null)
+      || (form?.campaign_id ? campaigns.find((c) => c.id === form.campaign_id) : null)
+      || null;
+    return { source, campaign: camp, method };
+  }
+
+  function badgeHtml(src, fallbackLabel = 'Unknown') {
+    const name = src?.name || fallbackLabel;
+    const color = src?.color || '#64748b';
+    const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    return `<span class="badge" style="background:${color}1f;color:${color};border:1px solid ${color}40">${esc(name)}</span>`;
+  }
+
+  return { getUnknown, resolveSource, resolveCampaign, resolveFormAttribution, badgeHtml };
 })();
 
 /* ============ NAMED TEMPLATE VARIABLE ENGINE ============ */
@@ -285,6 +394,8 @@ window.NexusAssignment = (function () {
   function matches(conditions, ctx) {
     if (!conditions) return true;
     if (conditions.formId && ctx.formId !== conditions.formId) return false;
+    if (conditions.sourceId && ctx.sourceId !== conditions.sourceId) return false;
+    if (conditions.campaignId && ctx.campaignId !== conditions.campaignId) return false;
     if (conditions.source && ctx.source && conditions.source !== ctx.source) return false;
     if (conditions.minValue && Number(ctx.value || 0) < Number(conditions.minValue)) return false;
     if (conditions.maxValue && Number(conditions.maxValue) > 0 && Number(ctx.value || 0) > Number(conditions.maxValue)) return false;

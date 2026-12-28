@@ -64,6 +64,20 @@ window.NexoraDB = (function () {
         { id: p1, company_id: c1, name: "Starter CRM", category: "SaaS", description: "For small teams getting started with sales.", price: 2499, currency: "INR", color: "#6366f1", created_at: d(90) },
         { id: p2, company_id: c1, name: "Enterprise Suite", category: "SaaS", description: "For large organizations with complex sales processes.", price: 49999, currency: "INR", color: "#8b5cf6", created_at: d(45) }
       ],
+      sources: [
+        { id: "src-unk", company_id: c1, name: "Unknown", description: "Fallback source when attribution cannot be determined (protected).", utm_value: "unknown", color: "#64748b", active: true, is_system: true, created_at: d(90) },
+        { id: "src-web", company_id: c1, name: "Website", description: "Direct website visitors and organic forms.", utm_value: "website", color: "#3b82f6", active: true, is_system: false, created_at: d(88) },
+        { id: "src-gads", company_id: c1, name: "Google Ads", description: "Paid search and display campaigns.", utm_value: "google_ads", color: "#ef4444", active: true, is_system: false, created_at: d(86) },
+        { id: "src-mads", company_id: c1, name: "Meta Ads", description: "Facebook and Instagram paid campaigns.", utm_value: "meta_ads", color: "#6366f1", active: true, is_system: false, created_at: d(84) },
+        { id: "src-wa", company_id: c1, name: "WhatsApp", description: "Direct WhatsApp Business conversations.", utm_value: "whatsapp", color: "#25d366", active: true, is_system: false, created_at: d(82) },
+        { id: "src-ref", company_id: c1, name: "Referral", description: "Word of mouth and partner referrals.", utm_value: "referral", color: "#10b981", active: true, is_system: false, created_at: d(80) },
+        { id: "src-em", company_id: c1, name: "Email", description: "Inbound and outbound email replies.", utm_value: "email", color: "#f59e0b", active: true, is_system: false, created_at: d(78) },
+        { id: "src-form", company_id: c1, name: "Form", description: "Lead capture form submissions.", utm_value: "form", color: "#8b5cf6", active: true, is_system: false, created_at: d(76) }
+      ],
+      marketing_campaigns: [
+        { id: "mc-1", company_id: c1, name: "Q4 Paid Launch", source_ids: ["src-gads", "src-mads"], utm_campaign: "q4_launch", start_date: d(30).slice(0, 10), end_date: d(-30).slice(0, 10), budget: 150000, status: "ACTIVE", created_at: d(30) }
+      ],
+      ai_memories: [],
       pipelines: [
         { id: pl1, company_id: c1, product_id: p1, name: "Starter Sales", created_at: d(88) },
         { id: pl2, company_id: c1, product_id: p2, name: "Enterprise Sales", created_at: d(42) }
@@ -208,13 +222,43 @@ window.NexoraDB = (function () {
     };
   }
 
+  function migrateDemo(store) {
+    const s = buildSeed();
+    const out = { ...s, ...store, settings: { ...s.settings, ...(store.settings || {}) } };
+    if (!Array.isArray(out.sources) || !out.sources.length) out.sources = s.sources;
+    if (!Array.isArray(out.marketing_campaigns)) out.marketing_campaigns = s.marketing_campaigns;
+    if (!Array.isArray(out.ai_memories)) out.ai_memories = [];
+    // Ensure protected Unknown source exists per company
+    (out.companies || []).forEach((c) => {
+      if (!out.sources.some((x) => x.company_id === c.id && (x.is_system || String(x.name || "").toLowerCase() === "unknown"))) {
+        out.sources.push({ id: "src-unk-" + c.id, company_id: c.id, name: "Unknown", description: "Fallback source (protected).", utm_value: "unknown", color: "#64748b", active: true, is_system: true, created_at: new Date().toISOString() });
+      }
+    });
+    // Backfill source_id on leads from text source
+    (out.leads || []).forEach((l) => {
+      if (!l.source_id && window.NexusSources) {
+        const res = window.NexusSources.resolveSource(l.source, out.sources.filter((x) => x.company_id === l.company_id));
+        l.source_id = res.source?.id || null;
+      }
+      if (l.campaign_id === undefined) l.campaign_id = null;
+    });
+    // Backfill attribution defaults on forms
+    (out.forms || []).forEach((f) => {
+      if (!f.source_mode) f.source_mode = "auto";
+      if (f.source_id === undefined) f.source_id = null;
+      if (f.fallback_source_id === undefined) f.fallback_source_id = out.sources.find((x) => x.company_id === f.company_id && x.is_system)?.id || null;
+      if (f.campaign_id === undefined) f.campaign_id = null;
+    });
+    return out;
+  }
+
   function ensureDemo() {
     const raw = localStorage.getItem(LS_KEY);
     if (raw) {
       try {
-        const parsed = JSON.parse(raw);
-        const s = buildSeed();
-        return { ...s, ...parsed, settings: { ...s.settings, ...(parsed.settings || {}) } };
+        const migrated = migrateDemo(JSON.parse(raw));
+        localStorage.setItem(LS_KEY, JSON.stringify(migrated));
+        return migrated;
       } catch {}
     }
     const store = buildSeed();
@@ -339,7 +383,9 @@ window.NexoraDB = (function () {
     const rec = {
       company_id: cid, product_id: p.product_id || null, pipeline_id: p.pipeline_id || null,
       stage_id: p.stage_id || null, name: p.name.trim(), description: (p.description || "").trim(),
-      fields: Array.isArray(p.fields) ? p.fields : [], status: p.status || "draft", settings: p.settings || {}
+      fields: Array.isArray(p.fields) ? p.fields : [], status: p.status || "draft", settings: p.settings || {},
+      source_mode: p.source_mode || "auto", source_id: p.source_id || null,
+      fallback_source_id: p.fallback_source_id || null, campaign_id: p.campaign_id || null
     };
     if (mode === "supabase") {
       const { data, error } = p.id
@@ -375,6 +421,7 @@ window.NexoraDB = (function () {
       pipeline_id: p.pipeline_id || null, stage_id: p.stage_id || null, form_id: p.form_id || null,
       owner_id: p.owner_id || null, name: p.name.trim(), phone: (p.phone || "").trim(), email: (p.email || "").trim(),
       company: (p.company || "").trim(), country: (p.country || "").trim(), source: p.source || "Manual",
+      source_id: p.source_id || null, campaign_id: p.campaign_id || null,
       deal_value: Number(p.deal_value || 0), priority: p.priority || "Medium",
       assigned_type: p.assigned_type || (p.owner_id ? "human" : "ai"),
       assigned_name: p.assigned_name || "Unassigned", ai_mode: p.ai_mode || "hybrid",
@@ -616,6 +663,104 @@ window.NexoraDB = (function () {
   }
   async function fetchWorkflowRuns(cid) { return mode === "supabase" ? await safeSelect("nexora_workflow_runs", cid) : (ensureDemo().workflow_runs || []).filter((r) => r.company_id === cid); }
 
+  // Sources (Custom Lead Sources + protected Unknown)
+  async function fetchSources(cid) {
+    if (mode === "supabase") {
+      const rows = await safeSelect("nexora_sources", cid, "created_at", true);
+      return rows;
+    }
+    return ensureDemo().sources.filter((x) => x.company_id === cid);
+  }
+  async function createSource(cid, p) {
+    const rec = {
+      company_id: cid, name: p.name.trim(), description: (p.description || "").trim(),
+      utm_value: (p.utm_value || "").trim().toLowerCase().replace(/\s+/g, "_"),
+      color: p.color || "#6366f1", active: p.active !== false, is_system: false
+    };
+    if (mode === "supabase") { const { data, error } = await sb.from("nexora_sources").insert([rec]).select().single(); if (error) throw error; return data; }
+    const s = ensureDemo(), c = { ...rec, id: uuid(), created_at: new Date().toISOString() }; s.sources.push(c); saveDemo(s); return c;
+  }
+  async function updateSource(id, u) {
+    if (mode === "supabase") { const { data, error } = await sb.from("nexora_sources").update(u).eq("id", id).select().single(); if (error) throw error; return data; }
+    const s = ensureDemo(), i = s.sources.findIndex((x) => x.id === id); if (i !== -1) s.sources[i] = { ...s.sources[i], ...u }; saveDemo(s); return s.sources[i];
+  }
+  async function deleteSource(id) {
+    if (mode === "supabase") { const { error } = await sb.from("nexora_sources").delete().eq("id", id); if (error) throw error; return true; }
+    const s = ensureDemo(); s.sources = s.sources.filter((x) => x.id !== id); saveDemo(s); return true;
+  }
+
+  // Marketing / Attribution Campaigns (separate from Email nexora_campaigns)
+  async function fetchMarketingCampaigns(cid) {
+    if (mode === "supabase") return await safeSelect("nexora_marketing_campaigns", cid, "created_at", false);
+    return ensureDemo().marketing_campaigns.filter((x) => x.company_id === cid);
+  }
+  async function createMarketingCampaign(cid, p) {
+    const rec = {
+      company_id: cid, name: p.name.trim(),
+      source_ids: Array.isArray(p.source_ids) ? p.source_ids : [],
+      utm_campaign: (p.utm_campaign || "").trim().toLowerCase().replace(/\s+/g, "_"),
+      start_date: p.start_date || null, end_date: p.end_date || null,
+      budget: Number(p.budget || 0), status: p.status || "ACTIVE"
+    };
+    if (mode === "supabase") { const { data, error } = await sb.from("nexora_marketing_campaigns").insert([rec]).select().single(); if (error) throw error; return data; }
+    const s = ensureDemo(), c = { ...rec, id: uuid(), created_at: new Date().toISOString() }; s.marketing_campaigns.unshift(c); saveDemo(s); return c;
+  }
+  async function updateMarketingCampaign(id, u) {
+    if (mode === "supabase") { const { data, error } = await sb.from("nexora_marketing_campaigns").update(u).eq("id", id).select().single(); if (error) throw error; return data; }
+    const s = ensureDemo(), i = s.marketing_campaigns.findIndex((x) => x.id === id); if (i !== -1) s.marketing_campaigns[i] = { ...s.marketing_campaigns[i], ...u }; saveDemo(s); return s.marketing_campaigns[i];
+  }
+  async function deleteMarketingCampaign(id) {
+    if (mode === "supabase") { const { error } = await sb.from("nexora_marketing_campaigns").delete().eq("id", id); if (error) throw error; return true; }
+    const s = ensureDemo(); s.marketing_campaigns = s.marketing_campaigns.filter((x) => x.id !== id); saveDemo(s); return true;
+  }
+
+  // Per-Contact Isolated AI Memory
+  function normKey(channel, val) {
+    return channel === "email" ? String(val || "").trim().toLowerCase() : String(val || "").replace(/[^0-9]/g, "");
+  }
+  async function fetchAiMemory(cid, channel, contactValue) {
+    const key = normKey(channel, contactValue);
+    if (!key) return null;
+    if (mode === "supabase") {
+      try {
+        const { data, error } = await sb.from("nexora_ai_memories").select("*").eq("company_id", cid).eq("channel", channel).eq("contact_key", key).maybeSingle();
+        return error ? null : data;
+      } catch { return null; }
+    }
+    return (ensureDemo().ai_memories || []).find((m) => m.company_id === cid && m.channel === channel && m.contact_key === key) || null;
+  }
+  async function saveAiMemory(cid, mem) {
+    const channel = mem.channel || "whatsapp";
+    const key = normKey(channel, mem.contact_key);
+    if (!key) return null;
+    const rec = {
+      company_id: cid, channel, contact_key: key,
+      lead_id: mem.lead_id || null, inquiry_id: mem.inquiry_id || null,
+      summary: String(mem.summary || ""), facts: mem.facts || {},
+      last_user_message: String(mem.last_user_message || ""), last_ai_reply: String(mem.last_ai_reply || ""),
+      turn_count: Number(mem.turn_count || 0), updated_at: new Date().toISOString()
+    };
+    if (mode === "supabase") {
+      const { data, error } = await sb.from("nexora_ai_memories").upsert([rec], { onConflict: "company_id,channel,contact_key" }).select().single();
+      if (error) throw error; return data;
+    }
+    const s = ensureDemo(); s.ai_memories = s.ai_memories || [];
+    const i = s.ai_memories.findIndex((m) => m.company_id === cid && m.channel === channel && m.contact_key === key);
+    if (i !== -1) { s.ai_memories[i] = { ...s.ai_memories[i], ...rec }; saveDemo(s); return s.ai_memories[i]; }
+    const c = { ...rec, id: uuid(), created_at: new Date().toISOString() }; s.ai_memories.push(c); saveDemo(s); return c;
+  }
+  async function deleteAiMemory(cid, channel, contactValue) {
+    const key = normKey(channel, contactValue);
+    if (!key) return true;
+    if (mode === "supabase") {
+      await sb.from("nexora_ai_memories").delete().eq("company_id", cid).eq("channel", channel).eq("contact_key", key);
+      return true;
+    }
+    const s = ensureDemo();
+    s.ai_memories = (s.ai_memories || []).filter((m) => !(m.company_id === cid && m.channel === channel && m.contact_key === key));
+    saveDemo(s); return true;
+  }
+
   // Demo export / import / reset
   function exportDemoStore() { return JSON.stringify(ensureDemo(), null, 2); }
   function importDemoStore(json) { const parsed = JSON.parse(json); saveDemo({ ...buildSeed(), ...parsed }); return true; }
@@ -638,6 +783,9 @@ window.NexoraDB = (function () {
     fetchCustomFields, addCustomField, deleteCustomField, fetchApiKeys, addApiKey, deleteApiKey,
     fetchActivities, addActivity, fetchTickets, createTicket, updateTicket, fetchFeedbacks, createFeedback,
     fetchBlockedContacts, blockContact, unblockContact, setLeadHidden, setInquiryHidden,
+    fetchSources, createSource, updateSource, deleteSource,
+    fetchMarketingCampaigns, createMarketingCampaign, updateMarketingCampaign, deleteMarketingCampaign,
+    fetchAiMemory, saveAiMemory, deleteAiMemory,
     exportDemoStore, importDemoStore, resetDemoStore
   };
 })();

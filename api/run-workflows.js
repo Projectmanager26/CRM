@@ -117,6 +117,18 @@ async function executeDueWorkflows({ runId = null, incomingText = "", formData =
             await sbPatch(`nexora_leads?id=eq.${lead.id}`, { owner_id: userId, assigned_name: u?.name || "Rep", assigned_type: "human" });
             logs.push(`Assigned to ${u?.name || userId}`);
           }
+        } else if (step.type === "condition" || step.type === "field_equals") {
+          const fld = String(step.field || "").trim();
+          const want = String(step.value ?? "").trim().toLowerCase();
+          let actual = "";
+          if (fld === "source" || fld === "source_id") actual = String(lead.source_id || lead.source || "");
+          else if (fld === "campaign" || fld === "campaign_id") actual = String(lead.campaign_id || "");
+          else if (fld === "message" || fld === "keyword") actual = String(incomingText || "");
+          else actual = String(lead[fld] ?? "");
+          const actLow = actual.trim().toLowerCase();
+          const ok = (fld === "message" || fld === "keyword") ? actLow.includes(want) : actLow === want;
+          logs.push(`Condition (${fld} == "${step.value}"): ${ok ? "TRUE" : "FALSE"}`);
+          if (!ok && step.stop_on_false !== false) { newStatus = "completed"; break; }
         } else if (step.type === "webhook" && step.webhook_url) {
           await fetch(step.webhook_url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workflow: wf.name, lead, step }) }).catch(() => {});
           logs.push("Fired webhook");

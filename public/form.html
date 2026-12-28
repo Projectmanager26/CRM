@@ -33,11 +33,18 @@ button:disabled{opacity:.6;cursor:wait}
 <script>
 (async () => {
   NexoraDB.init();
-  const fid = new URLSearchParams(location.search).get("id");
+  const params = new URLSearchParams(location.search);
+  const fid = params.get("id");
+  const utmSource = params.get("utm_source") || "";
+  const utmCampaign = params.get("utm_campaign") || "";
   const app = document.getElementById("app");
   if (!fid) { app.innerHTML = "<h1>Form not found</h1><p class='desc'>Missing form ID in URL.</p>"; return; }
   const form = await NexoraDB.fetchFormById(fid);
   if (!form) { app.innerHTML = "<h1>Form not found</h1><p class='desc'>This form may have been removed.</p>"; return; }
+  const [sources, campaigns] = await Promise.all([
+    NexoraDB.fetchSources(form.company_id),
+    NexoraDB.fetchMarketingCampaigns(form.company_id)
+  ]);
 
   const esc = (s) => String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   const steps = (form.settings?.steps && form.settings.steps.length) ? form.settings.steps : [{ id: "st_1", title: "Details", fields: form.fields || [] }];
@@ -140,19 +147,21 @@ button:disabled{opacity:.6;cursor:wait}
           const pSts = sts.filter((s) => s.pipeline_id === form.pipeline_id).sort((a, b) => (a.position || 0) - (b.position || 0));
           stageId = (pSts.find((s) => (s.stage_type || "open") === "open") || pSts[0])?.id || null;
         }
+        const attr = NexusSources.resolveFormAttribution(form, utmSource, utmCampaign, sources, campaigns);
         const lead = await NexoraDB.createLead(form.company_id, {
           product_id: form.product_id || null, pipeline_id: form.pipeline_id || null,
           stage_id: stageId, form_id: form.id, name, phone, email, company, country,
-          deal_value: amount, source: "Form", notes
+          deal_value: amount, source_id: attr.source?.id || null, source: attr.source?.name || "Unknown",
+          campaign_id: attr.campaign?.id || null, notes
         });
         await NexoraDB.saveFormSubmission(form.company_id, { form_id: form.id, lead_id: lead?.id || null, payload });
         if (lead?.id && form.pipeline_id && window.NexusAssignment) {
-          await NexusAssignment.assignAndLog(form.company_id, lead, { formId: form.id, source: "Form", value: amount, country });
+          await NexusAssignment.assignAndLog(form.company_id, lead, { formId: form.id, source: lead.source, sourceId: lead.source_id, campaignId: lead.campaign_id, value: amount, country });
         }
         await NexoraDB.addActivity(form.company_id, lead?.id || null, "form", `New submission on form <b>${esc(form.name)}</b>`);
         fetch("/api/trigger-workflow", {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ companyId: form.company_id, triggerType: "form_submitted", productId: form.product_id, formId: form.id, formData: { [form.id]: payload }, leadId: lead?.id || null, leadName: name })
+          body: JSON.stringify({ companyId: form.company_id, triggerType: "form_submitted", productId: form.product_id, formId: form.id, sourceId: lead?.source_id || null, campaignId: lead?.campaign_id || null, formData: { [form.id]: payload }, leadId: lead?.id || null, leadName: name })
         }).catch(() => {});
         app.innerHTML = `<div style="text-align:center;padding:24px 0"><div style="font-size:44px;color:#10b981;margin-bottom:10px">✓</div><h1>Submitted!</h1><p class="desc">${esc(form.settings?.successMsg || "Thank you! Our team will contact you shortly.")}</p></div>`;
       } catch (err) {

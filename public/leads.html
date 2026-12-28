@@ -43,14 +43,15 @@
   document.getElementById("btnExportCsv").innerHTML = `${icon("download")} Export CSV`;
   document.getElementById("btnAddLead").innerHTML = `${icon("plus")} Add Deal`;
 
-  let leads = [], products = [], stages = [], users = [];
+  let leads = [], products = [], stages = [], users = [], sources = [];
 
   async function load() {
-    [leads, products, stages, users] = await Promise.all([
+    [leads, products, stages, users, sources] = await Promise.all([
       NexoraDB.fetchLeads(companyId),
       NexoraDB.fetchProducts(companyId),
       NexoraDB.fetchStages(companyId),
-      NexoraDB.fetchUsers(companyId)
+      NexoraDB.fetchUsers(companyId),
+      NexoraDB.fetchSources(companyId)
     ]);
     const f = document.getElementById("fProd");
     const cur = f.value;
@@ -78,12 +79,13 @@
       const st = sMap.get(l.stage_id);
       const ow = uMap.get(l.owner_id)?.name || l.assigned_name || "Unassigned";
       const stCls = (st?.stage_type === "won") ? "b-green" : (st?.stage_type === "lost") ? "b-red" : "b-blue";
+      const srcObj = sources.find((s) => s.id === l.source_id) || NexusSources.resolveSource(l.source, sources).source;
       return `<tr>
         <td><b>${esc(l.name)}</b><div style="font-size:11.5px;color:var(--text-muted)">${esc(l.company || "")}</div></td>
         <td>${esc(l.phone || "—")}<div style="font-size:11.5px;color:var(--text-muted)">${esc(l.email || "")}</div></td>
         <td><span class="badge b-purple">${esc(p?.name || "—")}</span> <span class="badge ${stCls}">${esc(st?.name || "—")}</span></td>
         <td><div class="row" style="gap:6px;flex-wrap:nowrap"><span class="avatar" style="width:22px;height:22px;font-size:9px">${esc(initials(ow))}</span>${esc(ow)}</div></td>
-        <td><span class="badge b-gray">${esc(l.source || "Manual")}</span></td>
+        <td>${NexusSources.badgeHtml(srcObj, l.source || "Unknown")}</td>
         <td><b>${money(l.deal_value)}</b></td>
         <td style="text-align:right">
           <a class="btn icon sm" href="wa-inbox.html" title="WABA">${icon("waba")}</a>
