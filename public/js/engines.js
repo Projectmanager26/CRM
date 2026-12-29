@@ -478,6 +478,20 @@ window.NexusAssignment = (function () {
         rule_id: rule.id, rule_name: rule.name, rule_type: rule.rule_type,
         user_id: userId, user_name: user?.name || 'Unknown'
       });
+      if (typeof fetch === 'function') {
+        fetch('/api/trigger-workflow', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            companyId, triggerType: 'lead_assigned',
+            productId: deal.product_id || null,
+            sourceId: deal.source_id || ctx?.sourceId || null,
+            campaignId: deal.campaign_id || ctx?.campaignId || null,
+            leadId: deal.id, leadName: deal.name,
+            dealValue: Number(deal.deal_value ?? ctx?.value ?? 0),
+            assignedUserId: userId, assignedUserName: user?.name || 'Rep'
+          })
+        }).catch(() => {});
+      }
       return { rule, user };
     }
     return null;

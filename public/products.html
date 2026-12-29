@@ -141,17 +141,64 @@
   }
 
   async function deleteProduct(id) {
+    const prod = products.find((p) => p.id === id);
+    if (!prod) return;
     const pls = pipelines.filter((x) => x.product_id === id);
     const fms = forms.filter((x) => x.product_id === id);
     const tps = templates.filter((x) => x.product_id === id);
     const wfs = workflows.filter((x) => x.product_id === id);
-    if (pls.length || fms.length || tps.length || wfs.length) {
-      toast(`Cannot delete: ${pls.length} pipelines, ${fms.length} forms, ${tps.length} templates, ${wfs.length} workflows depend on it`, "err");
+    const hasDeps = pls.length || fms.length || tps.length || wfs.length;
+
+    if (!hasDeps) {
+      if (!confirm(`Delete "${prod.name}"?`)) return;
+      try {
+        await NexoraDB.deleteProduct(id);
+        closeModal(); toast("Product deleted", "info"); load();
+      } catch (e) { toast(e.message, "err"); }
       return;
     }
-    if (!confirm("Delete this product?")) return;
-    await NexoraDB.deleteProduct(id);
-    closeModal(); toast("Product deleted", "info"); load();
+
+    const depRows = [
+      pls.length ? `<div class="row" style="justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--border)"><span><b>${pls.length}</b> pipeline${pls.length === 1 ? "" : "s"} (${esc(pls.slice(0, 3).map((x) => x.name).join(", "))}${pls.length > 3 ? "…" : ""})</span><a class="btn sm" href="pipelines.html?product=${id}">Manage</a></div>` : "",
+      fms.length ? `<div class="row" style="justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--border)"><span><b>${fms.length}</b> form${fms.length === 1 ? "" : "s"} (${esc(fms.slice(0, 3).map((x) => x.name).join(", "))}${fms.length > 3 ? "…" : ""})</span><a class="btn sm" href="form-builder.html">Manage</a></div>` : "",
+      tps.length ? `<div class="row" style="justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--border)"><span><b>${tps.length}</b> template${tps.length === 1 ? "" : "s"} (${esc(tps.slice(0, 3).map((x) => x.name).join(", "))}${tps.length > 3 ? "…" : ""})</span><a class="btn sm" href="templates.html">Manage</a></div>` : "",
+      wfs.length ? `<div class="row" style="justify-content:space-between;padding:7px 0"><span><b>${wfs.length}</b> workflow${wfs.length === 1 ? "" : "s"} (${esc(wfs.slice(0, 3).map((x) => x.name).join(", "))}${wfs.length > 3 ? "…" : ""})</span><a class="btn sm" href="workflows.html">Manage</a></div>` : ""
+    ].join("");
+
+    openModal({
+      title: `Delete "${prod.name}"`,
+      width: 540,
+      body: `
+        <div class="val-banner" style="margin-bottom:14px">${icon("warn")} <span>This product has dependent items linked to it.</span></div>
+        <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:10px">You can manage or delete these items first, or cascade-delete everything below in one step:</div>
+        <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:6px 12px;font-size:12.5px;margin-bottom:14px">${depRows}</div>
+        <label class="check" style="margin-bottom:8px">
+          <input type="checkbox" id="pd_delLeads">
+          <span>Also delete associated leads/deals <span style="color:var(--text-muted)">(unchecked = detach &amp; keep in Lead DB)</span></span>
+        </label>
+        <label class="check" style="color:var(--danger);font-weight:600">
+          <input type="checkbox" id="pd_confirm">
+          <span>I understand this will permanently delete "${esc(prod.name)}" and its dependent pipelines, forms, templates, rules, and workflows.</span>
+        </label>`,
+      footer: `<button class="btn" onclick="closeModal()">Cancel</button>
+        <button class="btn danger" id="pd_cascade" disabled>${icon("trash")} Delete product &amp; dependents</button>`,
+      onMount: (m) => {
+        const chk = m.querySelector("#pd_confirm");
+        const btn = m.querySelector("#pd_cascade");
+        chk.onchange = () => { btn.disabled = !chk.checked; };
+        btn.onclick = async () => {
+          btn.disabled = true;
+          try {
+            await NexoraDB.cascadeDeleteProduct(id, { deleteLeads: m.querySelector("#pd_delLeads").checked });
+            await NexoraDB.addActivity(companyId, null, "product", `Product <b>${esc(prod.name)}</b> and dependents deleted`);
+            closeModal(); toast("Product and dependents deleted", "info"); load();
+          } catch (e) {
+            btn.disabled = false;
+            toast(e.message, "err");
+          }
+        };
+      }
+    });
   }
 
   document.getElementById("btnNewProduct").onclick = () => openProductModal(null);

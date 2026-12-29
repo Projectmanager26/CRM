@@ -327,6 +327,46 @@ window.NexoraDB = (function () {
     if (mode === "supabase") { const { error } = await sb.from("nexora_products").delete().eq("id", id); if (error) throw error; return true; }
     const s = ensureDemo(); s.products = s.products.filter((p) => p.id !== id); saveDemo(s); return true;
   }
+  async function cascadeDeleteProduct(id, { deleteLeads = false } = {}) {
+    if (mode === "supabase") {
+      const { data: pPipes } = await sb.from("nexora_pipelines").select("id").eq("product_id", id);
+      const pipeIds = (pPipes || []).map((p) => p.id);
+      if (deleteLeads) {
+        await sb.from("nexora_leads").delete().eq("product_id", id);
+        if (pipeIds.length) await sb.from("nexora_leads").delete().in("pipeline_id", pipeIds);
+      } else {
+        await sb.from("nexora_leads").update({ product_id: null, pipeline_id: null, stage_id: null }).eq("product_id", id);
+        if (pipeIds.length) await sb.from("nexora_leads").update({ pipeline_id: null, stage_id: null }).in("pipeline_id", pipeIds);
+      }
+      await sb.from("nexora_workflows").delete().eq("product_id", id);
+      await sb.from("nexora_forms").delete().eq("product_id", id);
+      await sb.from("nexora_templates").delete().eq("product_id", id);
+      if (pipeIds.length) await sb.from("nexora_assignment_rules").delete().in("pipeline_id", pipeIds);
+      await sb.from("nexora_assignment_rules").delete().eq("product_id", id);
+      await sb.from("nexora_pipelines").delete().eq("product_id", id);
+      const { error } = await sb.from("nexora_products").delete().eq("id", id);
+      if (error) throw error;
+      return true;
+    }
+    const s = ensureDemo();
+    const pipeIds = new Set(s.pipelines.filter((p) => p.product_id === id).map((p) => p.id));
+    if (deleteLeads) {
+      s.leads = s.leads.filter((l) => l.product_id !== id && !pipeIds.has(l.pipeline_id));
+    } else {
+      s.leads = s.leads.map((l) => (l.product_id === id || pipeIds.has(l.pipeline_id))
+        ? { ...l, product_id: l.product_id === id ? null : l.product_id, pipeline_id: pipeIds.has(l.pipeline_id) ? null : l.pipeline_id, stage_id: pipeIds.has(l.pipeline_id) ? null : l.stage_id }
+        : l);
+    }
+    s.workflows = s.workflows.filter((w) => w.product_id !== id);
+    s.forms = s.forms.filter((f) => f.product_id !== id);
+    s.templates = s.templates.filter((t) => t.product_id !== id);
+    s.assignment_rules = (s.assignment_rules || []).filter((r) => r.product_id !== id && !pipeIds.has(r.pipeline_id));
+    s.stages = s.stages.filter((st) => !pipeIds.has(st.pipeline_id));
+    s.pipelines = s.pipelines.filter((p) => p.product_id !== id);
+    s.products = s.products.filter((p) => p.id !== id);
+    saveDemo(s);
+    return true;
+  }
 
   // Pipelines & Stages
   async function fetchPipelines(cid) { return mode === "supabase" ? await safeSelect("nexora_pipelines", cid, "created_at", true) : ensureDemo().pipelines.filter((p) => p.company_id === cid); }
@@ -355,9 +395,26 @@ window.NexoraDB = (function () {
     items.forEach((st, i) => s.stages.push({ id: uuid(), company_id: cid, pipeline_id: pipe.id, name: st.name, position: i + 1, color: st.color || "#6366f1", stage_type: st.stage_type || "open" }));
     saveDemo(s); return pipe;
   }
-  async function deletePipeline(id) {
-    if (mode === "supabase") { await sb.from("nexora_pipelines").delete().eq("id", id); return true; }
-    const s = ensureDemo(); s.pipelines = s.pipelines.filter((p) => p.id !== id); s.stages = s.stages.filter((st) => st.pipeline_id !== id); saveDemo(s); return true;
+  async function deletePipeline(id, { deleteLeads = false } = {}) {
+    if (mode === "supabase") {
+      if (deleteLeads) {
+        await sb.from("nexora_leads").delete().eq("pipeline_id", id);
+      } else {
+        await sb.from("nexora_leads").update({ pipeline_id: null, stage_id: null }).eq("pipeline_id", id);
+      }
+      const { error } = await sb.from("nexora_pipelines").delete().eq("id", id);
+      if (error) throw error;
+      return true;
+    }
+    const s = ensureDemo();
+    if (deleteLeads) s.leads = s.leads.filter((l) => l.pipeline_id !== id);
+    else s.leads = s.leads.map((l) => (l.pipeline_id === id ? { ...l, pipeline_id: null, stage_id: null } : l));
+    s.forms = s.forms.map((f) => (f.pipeline_id === id ? { ...f, pipeline_id: null, stage_id: null } : f));
+    s.assignment_rules = (s.assignment_rules || []).filter((r) => r.pipeline_id !== id);
+    s.pipelines = s.pipelines.filter((p) => p.id !== id);
+    s.stages = s.stages.filter((st) => st.pipeline_id !== id);
+    saveDemo(s);
+    return true;
   }
   async function addStage(cid, pipelineId, name, color = "#64748b", stage_type = "open") {
     const pos = (await fetchStages(cid)).filter((x) => x.pipeline_id === pipelineId).length + 1;
@@ -534,7 +591,11 @@ window.NexoraDB = (function () {
     const rec = {
       company_id: cid, pipeline_id: r.pipeline_id, name: r.name.trim(),
       active: r.active !== false, priority: Number(r.priority || 1),
-      rule_type: r.rule_type || "round_robin", pointer: Number(r.pointer || 0),
+      priority_order: Number(r.priority || 1),
+      rule_type: r.rule_type || "round_robin",
+      strategy: r.rule_type || "round_robin",
+      target_user_id: r.config?.userId || null,
+      pointer: Number(r.pointer || 0),
       config: r.config || {}, conditions: r.conditions || {}
     };
     if (mode === "supabase") {
@@ -772,7 +833,7 @@ window.NexoraDB = (function () {
     init, getMode, getEnv, defaultIntegrations,
     fetchCompanies, createCompany,
     fetchUsers, createUser, updateUser, deleteUser,
-    fetchProducts, createProduct, updateProduct, deleteProduct,
+    fetchProducts, createProduct, updateProduct, deleteProduct, cascadeDeleteProduct,
     fetchPipelines, deletePipeline, fetchStages, createPipeline, addStage, updateStage, deleteStage,
     fetchForms, fetchFormById, saveForm, deleteForm, fetchFormSubmissions, saveFormSubmission,
     fetchLeads, createLead, updateLead, deleteLead,

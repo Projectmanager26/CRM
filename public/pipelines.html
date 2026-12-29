@@ -78,6 +78,7 @@
           ${prodPipes.length > 1 ? `<select class="select" style="width:185px" id="selPipe">${prodPipes.map((p) => `<option value="${p.id}" ${p.id === selPipeId ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>` : ""}
           <button class="btn" id="btnNewPipe">${icon("plus")} New pipeline</button>
           <button class="btn" id="btnStages">${icon("config")} Manage stages</button>
+          <button class="btn icon danger" id="btnDelPipe" title="Delete pipeline">${icon("trash")}</button>
           <button class="btn primary" id="btnAddDeal">${icon("plus")} Add deal</button>
         </div>
       </div>
@@ -114,6 +115,7 @@
     const sp = document.getElementById("selPipe"); if (sp) sp.onchange = (e) => { selPipeId = e.target.value; render(); };
     document.getElementById("btnNewPipe").onclick = () => openNewPipelineModal();
     document.getElementById("btnStages").onclick = () => openStagesModal(pipe, pStages);
+    document.getElementById("btnDelPipe").onclick = () => openDeletePipelineModal(pipe, pLeads);
     document.getElementById("btnAddDeal").onclick = () => openDealModal(null, pipe, pStages, pStages[0]?.id);
     root.querySelectorAll("[data-add-stage]").forEach((b) => { b.onclick = () => openDealModal(null, pipe, pStages, b.dataset.addStage); });
 
@@ -136,12 +138,12 @@
         await NexoraDB.addActivity(companyId, d.id, "stage", `Deal <b>${esc(d.name)}</b> moved to <b>${esc(st?.name || "")}</b>`);
         fetch("/api/trigger-workflow", {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ companyId, triggerType: "stage_change", productId: selProdId, sourceId: d.source_id, campaignId: d.campaign_id, leadId: d.id, leadName: d.name, stageId: col.dataset.stage, stageName: st?.name || "", stageType: st?.stage_type || "open" })
+          body: JSON.stringify({ companyId, triggerType: "stage_change", productId: selProdId, sourceId: d.source_id, campaignId: d.campaign_id, leadId: d.id, leadName: d.name, stageId: col.dataset.stage, stageName: st?.name || "", stageType: st?.stage_type || "open", dealValue: Number(d.deal_value || 0) })
         }).catch(() => {});
         if (st?.stage_type === "won" || st?.stage_type === "lost") {
           fetch("/api/trigger-workflow", {
             method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ companyId, triggerType: st.stage_type === "won" ? "deal_won" : "deal_lost", productId: selProdId, sourceId: d.source_id, campaignId: d.campaign_id, leadId: d.id, leadName: d.name, stageId: col.dataset.stage, stageName: st?.name || "" })
+            body: JSON.stringify({ companyId, triggerType: st.stage_type === "won" ? "deal_won" : "deal_lost", productId: selProdId, sourceId: d.source_id, campaignId: d.campaign_id, leadId: d.id, leadName: d.name, stageId: col.dataset.stage, stageName: st?.name || "", dealValue: Number(d.deal_value || 0) })
           }).catch(() => {});
         }
         toast(`Moved to ${st?.name || "stage"}`);
@@ -207,17 +209,29 @@
           if (err) { toast(err, "err"); return; }
           if (isEdit) {
             await NexoraDB.updateLead(d.id, draft);
+            if (draft.stage_id !== d.stage_id) {
+              const st = pStages.find((s) => s.id === draft.stage_id);
+              fetch("/api/trigger-workflow", {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ companyId, triggerType: "stage_change", productId: selProdId, sourceId: draft.source_id, campaignId: draft.campaign_id, leadId: d.id, leadName: draft.name, stageId: draft.stage_id, stageName: st?.name || "", stageType: st?.stage_type || "open", dealValue: Number(draft.deal_value || 0) })
+              }).catch(() => {});
+            } else if (Number(draft.deal_value || 0) !== Number(d.deal_value || 0) && Number(draft.deal_value || 0) > 0) {
+              fetch("/api/trigger-workflow", {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ companyId, triggerType: "deal_value_threshold", productId: selProdId, sourceId: draft.source_id, campaignId: draft.campaign_id, leadId: d.id, leadName: draft.name, dealValue: Number(draft.deal_value || 0) })
+              }).catch(() => {});
+            }
             toast("Deal updated");
           } else {
             const created = await NexoraDB.createLead(companyId, draft);
             if (!ownerId) {
-              const res = await NexusAssignment.assignAndLog(companyId, created, { source: draft.source, value: draft.deal_value, country: draft.country });
+              const res = await NexusAssignment.assignAndLog(companyId, created, { source: draft.source, sourceId: draft.source_id, campaignId: draft.campaign_id, value: draft.deal_value, country: draft.country });
               if (res?.user) toast(`Assigned to ${res.user.name} via ${res.rule.name}`, "info");
             }
             await NexoraDB.addActivity(companyId, created.id, "deal", `New deal <b>${esc(created.name)}</b> created (${money(created.deal_value)})`);
             fetch("/api/trigger-workflow", {
               method: "POST", headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ companyId, triggerType: "new_lead", productId: selProdId, leadId: created.id, leadName: created.name })
+              body: JSON.stringify({ companyId, triggerType: "new_lead", productId: selProdId, sourceId: draft.source_id, campaignId: draft.campaign_id, leadId: created.id, leadName: created.name, dealValue: Number(created.deal_value || 0) })
             }).catch(() => {});
             toast("Deal created");
           }
@@ -277,6 +291,38 @@
           const pipe = await NexoraDB.createPipeline(companyId, { name: draft.name, product_id: draft.product_id, stagesList: chosen });
           selProdId = draft.product_id; selPipeId = pipe.id;
           closeModal(); toast("Pipeline created"); load();
+        };
+      }
+    });
+  }
+
+  function openDeletePipelineModal(pipe, pLeads) {
+    openModal({
+      title: `Delete pipeline — ${pipe.name}`,
+      width: 480,
+      body: `
+        <p style="font-size:13px;color:var(--text-muted);margin-bottom:12px">
+          This will permanently delete the <b>${esc(pipe.name)}</b> pipeline, all of its stages, and any assignment rules scoped to it.
+        </p>
+        ${pLeads.length ? `
+          <div class="info-banner" style="margin-bottom:12px"><b>${pLeads.length}</b> deal${pLeads.length === 1 ? "" : "s"} currently belong to this pipeline.</div>
+          <label class="check"><input type="checkbox" id="dp_delLeads"><span>Also delete these ${pLeads.length} deal${pLeads.length === 1 ? "" : "s"} <span style="color:var(--text-muted)">(unchecked = keep in Lead DB detached from pipeline)</span></span></label>
+        ` : `<div class="hint">No deals are currently in this pipeline.</div>`}`,
+      footer: `<button class="btn" onclick="closeModal()">Cancel</button><button class="btn danger" id="dp_confirm">${icon("trash")} Delete pipeline</button>`,
+      onMount: (m) => {
+        m.querySelector("#dp_confirm").onclick = async () => {
+          const btn = m.querySelector("#dp_confirm");
+          btn.disabled = true;
+          try {
+            const delLeads = Boolean(m.querySelector("#dp_delLeads")?.checked);
+            await NexoraDB.deletePipeline(pipe.id, { deleteLeads: delLeads });
+            await NexoraDB.addActivity(companyId, null, "pipeline", `Pipeline <b>${esc(pipe.name)}</b> deleted`);
+            selPipeId = null;
+            closeModal(); toast("Pipeline deleted", "info"); load();
+          } catch (e) {
+            btn.disabled = false;
+            toast(e.message, "err");
+          }
         };
       }
     });

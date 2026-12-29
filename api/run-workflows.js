@@ -148,15 +148,22 @@ async function executeDueWorkflows({ runId = null, incomingText = "", formData =
           }
         } else if (step.type === "condition" || step.type === "field_equals") {
           const fld = String(step.field || "").trim();
-          const want = String(step.value ?? "").trim().toLowerCase();
+          const op = String(step.operator || ((fld === "message" || fld === "keyword") ? "contains" : "equals")).trim().toLowerCase();
+          const wantRaw = String(step.value ?? "").trim();
+          const want = wantRaw.toLowerCase();
           let actual = "";
           if (fld === "source" || fld === "source_id") actual = String(lead.source_id || lead.source || "");
           else if (fld === "campaign" || fld === "campaign_id") actual = String(lead.campaign_id || "");
           else if (fld === "message" || fld === "keyword") actual = String(incomingText || "");
           else actual = String(lead[fld] ?? "");
           const actLow = actual.trim().toLowerCase();
-          const ok = (fld === "message" || fld === "keyword") ? actLow.includes(want) : actLow === want;
-          logs.push(`Condition (${fld} == "${step.value}"): ${ok ? "TRUE" : "FALSE"}`);
+          let ok = false;
+          if (op === "contains") ok = actLow.includes(want);
+          else if (op === "not_equals") ok = actLow !== want;
+          else if (op === "gt") ok = Number(actual) > Number(wantRaw);
+          else if (op === "lt") ok = Number(actual) < Number(wantRaw);
+          else ok = actLow === want;
+          logs.push(`Condition (${fld} ${op} "${wantRaw}"): ${ok ? "TRUE" : "FALSE"}`);
           if (!ok && step.stop_on_false !== false) { newStatus = "completed"; break; }
         } else if (step.type === "webhook" && step.webhook_url) {
           await fetch(step.webhook_url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workflow: wf.name, lead, step }) }).catch(() => {});

@@ -232,7 +232,11 @@ window.NexusUI = (function () {
             await window.NexoraDB.addActivity(companyId, created.id, "deal", `New deal <b>${esc(created.name)}</b> created (${money(created.deal_value)})`);
             fetch("/api/trigger-workflow", {
               method: "POST", headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ companyId, triggerType: "new_lead", productId: created.product_id, sourceId: created.source_id, campaignId: created.campaign_id, leadId: created.id, leadName: created.name })
+              body: JSON.stringify({
+                companyId, triggerType: "new_lead",
+                productId: created.product_id, sourceId: created.source_id, campaignId: created.campaign_id,
+                leadId: created.id, leadName: created.name, dealValue: Number(created.deal_value || 0)
+              })
             }).catch(() => {});
             toast("Deal created!");
             closeModal();

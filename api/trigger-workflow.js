@@ -2,7 +2,7 @@ const { sbGet, sbPost } = require("./_db");
 const { executeDueWorkflows } = require("./run-workflows");
 
 function triggerMatchesEvent(trig, evt) {
-  const { triggerType, formId, sourceId, campaignId, stageName, stageType } = evt;
+  const { triggerType, formId, sourceId, campaignId, stageId, stageName, stageType, incomingText, dealValue, assignedUserId } = evt;
   const tType = trig.type || "";
   const cfg = trig.config || {};
 
@@ -12,6 +12,9 @@ function triggerMatchesEvent(trig, evt) {
   if (msgTypes.includes(triggerType)) { eventTypes.add("on_message"); eventTypes.add("inbound_msg"); }
   if (triggerType === "new_lead" && sourceId) eventTypes.add("source_assigned");
   if (triggerType === "new_lead" && campaignId) eventTypes.add("campaign_matched");
+  if ((triggerType === "new_lead" || triggerType === "stage_change") && dealValue != null && Number(dealValue) > 0) {
+    eventTypes.add("deal_value_threshold");
+  }
   if (triggerType === "stage_change" && stageType === "won") eventTypes.add("deal_won");
   if (triggerType === "stage_change" && stageType === "lost") eventTypes.add("deal_lost");
 
@@ -20,9 +23,21 @@ function triggerMatchesEvent(trig, evt) {
   if (tType === "form_submitted" && cfg.formId && formId && cfg.formId !== formId) return false;
   if (tType === "source_assigned" && cfg.sourceId && sourceId && cfg.sourceId !== sourceId) return false;
   if (tType === "campaign_matched" && cfg.campaignId && campaignId && cfg.campaignId !== campaignId) return false;
+  if (tType === "lead_assigned" && cfg.userId && assignedUserId && cfg.userId !== assignedUserId) return false;
+  if (tType === "deal_value_threshold") {
+    const minVal = Number(cfg.minValue || 0);
+    if (Number(dealValue || 0) < minVal) return false;
+  }
+  if ((tType === "whatsapp_reply" || tType === "email_received" || tType === "on_message") && cfg.keyword) {
+    const kw = String(cfg.keyword).trim().toLowerCase();
+    if (kw && !String(incomingText || "").toLowerCase().includes(kw)) return false;
+  }
+  const wantStageId = cfg.stageId || "";
   const wantStage = cfg.stageName || cfg.stage_name || "";
-  if (tType === "stage_change" && wantStage) {
-    if (String(stageName || "").trim().toLowerCase() !== String(wantStage).trim().toLowerCase()) return false;
+  if (tType === "stage_change" && (wantStageId || wantStage)) {
+    const idOk = wantStageId && stageId && wantStageId === stageId;
+    const nameOk = wantStage && String(stageName || "").trim().toLowerCase() === String(wantStage).trim().toLowerCase();
+    if (!idOk && !nameOk) return false;
   }
   return true;
 }
@@ -32,11 +47,12 @@ module.exports = async function handler(req, res) {
   try {
     const {
       companyId, triggerType, productId = null, formId = null, sourceId = null, campaignId = null,
-      formData = {}, leadId, leadName = "Lead", stageName = "", stageType = "", incomingText = ""
+      formData = {}, leadId, leadName = "Lead", stageId = null, stageName = "", stageType = "",
+      incomingText = "", dealValue = null, assignedUserId = null, assignedUserName = ""
     } = req.body || {};
     if (!companyId || !triggerType) return res.status(400).json({ ok: false, error: "companyId and triggerType required." });
 
-    const evt = { triggerType, productId, formId, sourceId, campaignId, stageName, stageType };
+    const evt = { triggerType, productId, formId, sourceId, campaignId, stageId, stageName, stageType, incomingText, dealValue, assignedUserId };
     const wfs = await sbGet(`nexora_workflows?company_id=eq.${encodeURIComponent(companyId)}&active=eq.true`);
     let triggered = 0;
     const runIds = [];
@@ -52,6 +68,12 @@ module.exports = async function handler(req, res) {
       for (const trig of triggers) {
         if (!triggerMatchesEvent(trig, evt)) continue;
         const branchSteps = Array.isArray(trig.steps) ? trig.steps : (Array.isArray(wf.steps) ? wf.steps : []);
+        const detail = trig.type === "deal_value_threshold"
+          ? ` (value ${dealValue} ≥ ${trig.config?.minValue || 0})`
+          : trig.config?.stageName ? ` (${trig.config.stageName})`
+          : trig.config?.keyword ? ` (keyword "${trig.config.keyword}")`
+          : assignedUserName ? ` (→ ${assignedUserName})`
+          : "";
         const run = await sbPost("nexora_workflow_runs", {
           company_id: companyId,
           workflow_id: wf.id,
@@ -65,7 +87,7 @@ module.exports = async function handler(req, res) {
           current_step: 0,
           status: "waiting",
           next_run_at: new Date().toISOString(),
-          logs: [`Triggered by ${triggerType}${trig.config?.stageName ? ` (${trig.config.stageName})` : ""}`]
+          logs: [`Triggered by ${triggerType}${detail}`]
         });
         if (run?.id) {
           runIds.push(run.id);
