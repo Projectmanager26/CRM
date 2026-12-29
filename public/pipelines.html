@@ -140,12 +140,6 @@
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ companyId, triggerType: "stage_change", productId: selProdId, sourceId: d.source_id, campaignId: d.campaign_id, leadId: d.id, leadName: d.name, stageId: col.dataset.stage, stageName: st?.name || "", stageType: st?.stage_type || "open", dealValue: Number(d.deal_value || 0) })
         }).catch(() => {});
-        if (st?.stage_type === "won" || st?.stage_type === "lost") {
-          fetch("/api/trigger-workflow", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ companyId, triggerType: st.stage_type === "won" ? "deal_won" : "deal_lost", productId: selProdId, sourceId: d.source_id, campaignId: d.campaign_id, leadId: d.id, leadName: d.name, stageId: col.dataset.stage, stageName: st?.name || "", dealValue: Number(d.deal_value || 0) })
-          }).catch(() => {});
-        }
         toast(`Moved to ${st?.name || "stage"}`);
         load();
       });

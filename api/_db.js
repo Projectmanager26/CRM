@@ -52,8 +52,13 @@ async function sbPost(table, payload) {
     headers: sbHeaders(),
     body: JSON.stringify(payload)
   });
-  if (!res.ok) return null;
-  const data = await res.json().catch(() => null);
+  const text = await res.text().catch(() => "");
+  if (!res.ok) {
+    console.error(`[Supabase POST ${table}] HTTP ${res.status}:`, text.slice(0, 400));
+    return null;
+  }
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = null; }
   return Array.isArray(data) ? data[0] : data;
 }
 
@@ -65,9 +70,23 @@ async function sbPatch(path, payload) {
     headers: sbHeaders(),
     body: JSON.stringify(payload)
   });
-  if (!res.ok) return null;
-  const data = await res.json().catch(() => null);
+  const text = await res.text().catch(() => "");
+  if (!res.ok) {
+    console.error(`[Supabase PATCH ${path}] HTTP ${res.status}:`, text.slice(0, 400));
+    return null;
+  }
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = null; }
   return Array.isArray(data) ? data[0] : data;
+}
+
+async function lookupSourceByUtmOrName(companyId, value) {
+  if (!companyId || !value) return null;
+  const q = String(value).trim().toLowerCase().replace(/[\s-]+/g, "_");
+  const rows = await sbGet(`nexora_sources?company_id=eq.${encodeURIComponent(companyId)}&utm_value=eq.${encodeURIComponent(q)}&limit=1`);
+  if (rows[0]) return rows[0];
+  const byName = await sbGet(`nexora_sources?company_id=eq.${encodeURIComponent(companyId)}&name=ilike.${encodeURIComponent(String(value).trim())}&limit=1`);
+  return byName[0] || null;
 }
 
 async function sbDelete(path) {
@@ -366,7 +385,7 @@ async function isBlockedContact(companyId, channel, value) {
 }
 
 module.exports = {
-  isBlockedContact,
+  isBlockedContact, lookupSourceByUtmOrName,
   normalizeContactKey, fetchAiMemory, upsertAiMemory,
   getSupabaseEnv, sbHeaders, sbGetDetailed, sbGet, sbPost, sbPatch, sbDelete,
   fetchCompanySettings, resolveWabaConfig,

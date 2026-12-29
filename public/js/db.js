@@ -482,7 +482,7 @@ window.NexoraDB = (function () {
       company: (p.company || "").trim(), country: (p.country || "").trim(), source: p.source || "Manual",
       source_id: p.source_id || null, campaign_id: p.campaign_id || null,
       deal_value: Number(p.deal_value || 0), priority: p.priority || "Medium",
-      assigned_type: p.assigned_type || (p.owner_id ? "human" : "ai"),
+      assigned_type: p.assigned_type || (p.owner_id ? "employee" : "ai"),
       assigned_name: p.assigned_name || "Unassigned", ai_mode: p.ai_mode || "hybrid",
       notes: p.notes || "", due_date: p.due_date || null, tags: Array.isArray(p.tags) ? p.tags : [],
       custom_fields: p.custom_fields || {}, is_hidden: false

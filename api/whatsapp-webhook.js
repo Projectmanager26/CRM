@@ -2,7 +2,7 @@ const {
   getSupabaseEnv, sbGet, sbPost, sbPatch, fetchCompanySettings, resolveWabaConfig,
   createNotification, generateAiReply, sendWhatsAppMessage, isBlockedContact
 } = require("./_db");
-const { executeDueWorkflows } = require("./run-workflows");
+const { triggerWorkflowsForEvent } = require("./trigger-workflow");
 
 module.exports = async function handler(req, res) {
   const qCompanyId = req.query.company_id || null;
@@ -110,19 +110,18 @@ module.exports = async function handler(req, res) {
         }
       }
 
-      // Also trigger matching workflows for leads
+      // Trigger matching multi-trigger / graph workflows for leads
       if (lead?.id) {
-        const allWfs = await sbGet(`nexora_workflows?company_id=eq.${cid}&active=eq.true`);
-        const wfs = allWfs.filter((w) => ["on_message", "inbound_msg", "whatsapp_reply"].includes(w.trigger_type));
-        for (const wf of wfs) {
-          if (wf.product_id && lead.product_id && wf.product_id !== lead.product_id) continue;
-          const run = await sbPost("nexora_workflow_runs", {
-            company_id: cid, workflow_id: wf.id, lead_id: lead.id,
-            lead_name: lead.name, workflow_name: wf.name, current_step: 0,
-            status: "waiting", next_run_at: nowIso, logs: [`WABA inbound: "${textBody.slice(0, 50)}"`]
-          });
-          if (run?.id) await executeDueWorkflows({ runId: run.id, incomingText: textBody });
-        }
+        await triggerWorkflowsForEvent({
+          companyId: cid,
+          triggerType: "whatsapp_reply",
+          productId: lead.product_id || null,
+          sourceId: lead.source_id || null,
+          campaignId: lead.campaign_id || null,
+          leadId: lead.id,
+          leadName: lead.name,
+          incomingText: textBody
+        });
       }
 
       return res.status(200).json({ ok: true });

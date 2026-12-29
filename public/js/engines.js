@@ -472,7 +472,7 @@ window.NexusAssignment = (function () {
       if (nextPointer !== undefined && rule.id) {
         await window.NexoraDB.updateAssignmentRule(rule.id, { pointer: nextPointer });
       }
-      await window.NexoraDB.updateLead(deal.id, { owner_id: userId, assigned_name: user?.name || 'Rep', assigned_type: 'human' });
+      await window.NexoraDB.updateLead(deal.id, { owner_id: userId, assigned_name: user?.name || 'Rep', assigned_type: 'employee' });
       await window.NexoraDB.logAssignment(companyId, {
         pipeline_id: deal.pipeline_id, deal_id: deal.id, deal_title: deal.name,
         rule_id: rule.id, rule_name: rule.name, rule_type: rule.rule_type,

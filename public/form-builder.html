@@ -533,7 +533,7 @@
       srcSel.disabled = !locked;
       multiWrap.style.opacity = locked ? ".5" : "1";
       multiWrap.style.pointerEvents = locked ? "none" : "auto";
-      document.getElementById("sSrcLbl").textContent = locked ? "Locked Source (every submission gets this)" : "Locked Source (multi-platform mode active)";
+      document.getElementById("sSrcLbl").textContent = locked ? "Locked Source (IGNORES all UTM links!)" : "Locked Source (multi-platform mode active)";
       renderPlatformLinks();
     };
     syncMode();
@@ -582,7 +582,12 @@
       const us = document.getElementById("simUtmSrc").value.trim();
       const uc = document.getElementById("simUtmCamp").value.trim();
       const r = NexusSources.resolveFormAttribution(curForm, us, uc, sources, campaigns);
-      document.getElementById("simResolved").innerHTML = `Mode: <b>${curForm.source_mode === "locked" ? "Locked (ignores UTMs)" : "Auto-detect"}</b> → Source: ${NexusSources.badgeHtml(r.source)} ${r.campaign ? `· Campaign: <span class="badge b-purple">${esc(r.campaign.name)}</span>` : ""}`;
+      const lockedWarn = curForm.source_mode === "locked"
+        ? ` <button type="button" class="btn btn-g btn-sm" id="btnUnlockAuto" style="margin-left:8px;padding:2px 8px">Switch to Auto-detect</button>`
+        : "";
+      document.getElementById("simResolved").innerHTML = `Mode: <b>${curForm.source_mode === "locked" ? "Locked (ignores UTMs!)" : "Auto-detect"}</b> → Source: ${NexusSources.badgeHtml(r.source)} ${r.campaign ? `· Campaign: <span class="badge b-purple">${esc(r.campaign.name)}</span>` : ""}${lockedWarn}`;
+      const ub = document.getElementById("btnUnlockAuto");
+      if (ub) ub.onclick = () => { curForm.source_mode = "auto"; renderSettings(); updateSim(); toast("Switched to Auto-detect — click Save to keep it!", "info"); };
       return r;
     };
     document.getElementById("simUtmSrc").oninput = updateSim;
@@ -629,11 +634,16 @@
           await NexusAssignment.assignAndLog(cid, lead, { formId: curForm.id, source: lead.source, sourceId: lead.source_id, campaignId: lead.campaign_id, value: amount, country });
         }
         await NexoraDB.addActivity(cid, lead?.id || null, "form", `Preview submission on <b>${esc(curForm.name)}</b> → source <b>${esc(attr.source?.name || "Unknown")}</b>`);
-        fetch("/api/trigger-workflow", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ companyId: cid, triggerType: "form_submitted", productId: curForm.product_id, formId: curForm.id, sourceId: attr.source?.id || null, campaignId: attr.campaign?.id || null, formData: { [curForm.id]: payload }, leadId: lead?.id || null, leadName: name })
-        }).catch(() => {});
-        toast(`Deal created with source "${attr.source?.name || "Unknown"}"! Check Pipeline.`);
+        let wfMsg = "";
+        try {
+          const wr = await fetch("/api/trigger-workflow", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ companyId: cid, triggerType: "form_submitted", productId: curForm.product_id, formId: curForm.id, sourceId: attr.source?.id || null, campaignId: attr.campaign?.id || null, dealValue: amount, formData: { [curForm.id]: payload }, leadId: lead?.id || null, leadName: name })
+          });
+          const wd = await wr.json().catch(() => ({}));
+          if (wd?.triggered) wfMsg = ` · ${wd.triggered} workflow(s) fired`;
+        } catch {}
+        toast(`Deal created with source "${attr.source?.name || "Unknown"}"${wfMsg}! Check Pipeline.`);
         e.target.reset();
       } catch (err) { toast(err.message, "err"); }
       setBtnLoading(btn, false);
@@ -676,6 +686,10 @@
     setBtnLoading(btn, true, publish ? "Publishing..." : "Saving...");
     try {
       if (publish) curForm.status = "live";
+      if (!curForm.fallback_source_id) {
+        const unk = sources.find((s) => s.is_system || String(s.name || "").toLowerCase() === "unknown");
+        if (unk) curForm.fallback_source_id = unk.id;
+      }
       const saved = await NexoraDB.saveForm(cid, {
         id: curForm.id, product_id: curForm.product_id, pipeline_id: curForm.pipeline_id, stage_id: curForm.stage_id,
         name: curForm.name, description: curForm.description, status: curForm.status,

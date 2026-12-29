@@ -1,5 +1,5 @@
 const { sbGet, sbPost, sbPatch, normalizeContactKey } = require("./_db");
-const { executeDueWorkflows } = require("./run-workflows");
+const { triggerWorkflowsForEvent } = require("./trigger-workflow");
 
 module.exports = async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ ok: false, error: "Method not allowed" });
@@ -33,11 +33,16 @@ module.exports = async function handler(req, res) {
         );
       }
 
-      const wfs = await sbGet(`nexora_workflows?company_id=eq.${encodeURIComponent(companyId)}&trigger_type=eq.new_lead&active=eq.true`);
-      for (const wf of wfs) {
-        const run = await sbPost("nexora_workflow_runs", { company_id: companyId, workflow_id: wf.id, lead_id: lead.id, lead_name: lead.name, workflow_name: wf.name, current_step: 0, status: "waiting", next_run_at: new Date().toISOString(), logs: ["Converted from WABA Inquiry"] });
-        if (run?.id) await executeDueWorkflows({ runId: run.id });
-      }
+      await triggerWorkflowsForEvent({
+        companyId,
+        triggerType: "new_lead",
+        productId: lead.product_id || null,
+        sourceId: lead.source_id || null,
+        campaignId: lead.campaign_id || null,
+        leadId: lead.id,
+        leadName: lead.name,
+        dealValue: Number(lead.deal_value || 0)
+      });
     }
     return res.status(200).json({ ok: true, lead });
   } catch (err) {

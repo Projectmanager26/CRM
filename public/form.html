@@ -159,10 +159,14 @@ button:disabled{opacity:.6;cursor:wait}
           await NexusAssignment.assignAndLog(form.company_id, lead, { formId: form.id, source: lead.source, sourceId: lead.source_id, campaignId: lead.campaign_id, value: amount, country });
         }
         await NexoraDB.addActivity(form.company_id, lead?.id || null, "form", `New submission on form <b>${esc(form.name)}</b>`);
-        fetch("/api/trigger-workflow", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ companyId: form.company_id, triggerType: "form_submitted", productId: form.product_id, formId: form.id, sourceId: lead?.source_id || null, campaignId: lead?.campaign_id || null, formData: { [form.id]: payload }, leadId: lead?.id || null, leadName: name })
-        }).catch(() => {});
+        const ac = new AbortController();
+        const tm = setTimeout(() => ac.abort(), 4500);
+        try {
+          await fetch("/api/trigger-workflow", {
+            method: "POST", headers: { "Content-Type": "application/json" }, signal: ac.signal,
+            body: JSON.stringify({ companyId: form.company_id, triggerType: "form_submitted", productId: form.product_id, formId: form.id, sourceId: lead?.source_id || null, campaignId: lead?.campaign_id || null, dealValue: amount, formData: { [form.id]: payload }, leadId: lead?.id || null, leadName: name })
+          });
+        } catch {} finally { clearTimeout(tm); }
         app.innerHTML = `<div style="text-align:center;padding:24px 0"><div style="font-size:44px;color:#10b981;margin-bottom:10px">✓</div><h1>Submitted!</h1><p class="desc">${esc(form.settings?.successMsg || "Thank you! Our team will contact you shortly.")}</p></div>`;
       } catch (err) {
         alert("Submission error: " + err.message);

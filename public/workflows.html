@@ -93,7 +93,19 @@
   }
 
   function validateWf(w) {
-    return NexusValidators.workflow(w, { products, pipelines, forms, templates, assignmentRules: rules });
+    const baseErr = NexusValidators.workflow(w, { products, pipelines, forms, templates, assignmentRules: rules });
+    if (baseErr) return baseErr;
+    const nodes = w.graph_data?.nodes || [], edges = w.graph_data?.edges || [];
+    for (const n of nodes) {
+      const c = n.config || {};
+      if ((n.subtype === "send_whatsapp" || n.subtype === "send_email") && !c.templateId && !String(c.message || "").trim()) {
+        return `Node "${wfLabel(n)}" needs a template or custom message`;
+      }
+      if (n.type === "trigger" && !edges.some((e) => e.from === n.id)) {
+        return `Trigger "${wfLabel(n)}" has no connected action yet`;
+      }
+    }
+    return null;
   }
 
   function wfSummary(n) {
@@ -107,7 +119,11 @@
     if (n.subtype === "email_received") return c.keyword ? `Email contains <b>"${esc(c.keyword)}"</b>` : "On any inbound email";
     if (n.subtype === "lead_assigned") return c.userId ? `Assigned to: <b>${esc(users.find((u) => u.id === c.userId)?.name || "Rep")}</b>` : "When assigned to any rep";
     if (n.subtype === "deal_value_threshold") return `Deal value ≥ <b>${esc(c.minValue || 0)}</b>`;
-    if (n.subtype === "send_whatsapp" || n.subtype === "send_email") return `Template: <b>${esc(templates.find((x) => x.id === c.templateId)?.name || "Not set")}</b>`;
+    if (n.subtype === "send_whatsapp" || n.subtype === "send_email") {
+      if (c.templateId) return `Template: <b>${esc(templates.find((x) => x.id === c.templateId)?.name || "Missing")}</b>`;
+      if (String(c.message || "").trim()) return `Custom: <b>"${esc(String(c.message).slice(0, 38))}"</b>`;
+      return `<span style="color:var(--danger)"><b>⚠ Pick template or write message</b></span>`;
+    }
     if (n.subtype === "assign_lead") return `Rule: <b>${esc(rules.find((x) => x.id === c.ruleId)?.name || "Not set")}</b>`;
     if (n.subtype === "assign_user") return `To: <b>${esc(users.find((x) => x.id === c.userId)?.name || "Not set")}</b>`;
     if (n.subtype === "move_stage") return `Stage: <b>${esc(stages.find((x) => x.id === c.stageId)?.name || "Not set")}</b>`;
@@ -126,22 +142,25 @@
     return "When a new lead is created";
   }
 
-  // Compile ALL trigger nodes on the canvas into independent trigger branches (multi-trigger + multi-step follow-ups)
+  // Compile ALL reachable nodes from a trigger (BFS across ALL outgoing edges so multi-node fan-out works!)
   function compileBranch(startNode, nodes, edges) {
     const steps = [];
-    let cur = startNode, guard = 0;
-    while (cur && guard++ < 40) {
-      const edge = edges.find((e) => e.from === cur.id);
-      if (!edge) break;
-      cur = nodes.find((n) => n.id === edge.to);
-      if (!cur || cur.type === "trigger") break;
+    const seen = new Set([startNode.id]);
+    const queue = edges.filter((e) => e.from === startNode.id).map((e) => e.to);
+    let guard = 0;
+    while (queue.length && guard++ < 60) {
+      const nid = queue.shift();
+      if (seen.has(nid)) continue;
+      seen.add(nid);
+      const cur = nodes.find((n) => n.id === nid);
+      if (!cur || cur.type === "trigger") continue;
       const c = cur.config || {};
       if (cur.subtype === "send_whatsapp") {
         const t = templates.find((x) => x.id === c.templateId);
-        steps.push({ type: "whatsapp", template_id: c.templateId || null, meta_template_name: t?.meta_template_name || null, meta_language: t?.meta_language || "en_US", message: t?.body || "" });
+        steps.push({ type: "whatsapp", template_id: c.templateId || null, meta_template_name: t?.meta_template_name || null, meta_language: t?.meta_language || "en_US", message: t?.body || c.message || "" });
       } else if (cur.subtype === "send_email") {
         const t = templates.find((x) => x.id === c.templateId);
-        steps.push({ type: "email", template_id: c.templateId || null, subject: t?.subject || "Follow-up", message: t?.body || "" });
+        steps.push({ type: "email", template_id: c.templateId || null, subject: t?.subject || c.subject || "Follow-up", message: t?.body || c.message || "" });
       } else if (cur.subtype === "wait") {
         steps.push({ type: "delay", delay_value: Number(c.amount || 1), delay_unit: c.unit || "hours" });
       } else if (cur.subtype === "move_stage") {
@@ -150,11 +169,16 @@
         steps.push({ type: "ai_reply", channel: c.channel || "whatsapp" });
       } else if (cur.subtype === "assign_lead") {
         steps.push({ type: "assign_lead", rule_id: c.ruleId || null });
+      } else if (cur.subtype === "assign_user") {
+        steps.push({ type: "assign_user", user_id: c.userId || null });
+      } else if (cur.subtype === "create_task") {
+        steps.push({ type: "create_task", title: c.title || "Follow up" });
       } else if (cur.subtype === "field_equals") {
         const fld = c.field || "source_id";
         const op = c.operator || ((fld === "message" || fld === "keyword") ? "contains" : "equals");
         steps.push({ type: "condition", field: fld, operator: op, value: c.value || "", stop_on_false: true });
       }
+      edges.filter((e) => e.from === cur.id).forEach((e) => queue.push(e.to));
     }
     return steps;
   }
@@ -371,8 +395,22 @@
         hit.onclick = (ev) => { ev.stopPropagation(); selEdge = e.id; selNode = null; renderNodes(); renderEdges(); renderConfig(); };
         edgesSvg.appendChild(hit);
         const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
-        p.setAttribute("d", d); p.setAttribute("class", "wf-edge" + (selEdge === e.id ? " selected" : ""));
+        p.setAttribute("d", d);
+        p.setAttribute("class", "wf-edge" + (selEdge === e.id ? " selected" : ""));
+        if (e.branch === "true") p.style.stroke = "#10b981";
+        if (e.branch === "false") p.style.stroke = "#ef4444";
         edgesSvg.appendChild(p);
+        if (e.branch === "true" || e.branch === "false") {
+          const tx = document.createElementNS("http://www.w3.org/2000/svg", "text");
+          tx.setAttribute("x", Math.round((x1 + x2) / 2));
+          tx.setAttribute("y", Math.round((y1 + y2) / 2 - 8));
+          tx.setAttribute("text-anchor", "middle");
+          tx.setAttribute("fill", e.branch === "true" ? "#10b981" : "#ef4444");
+          tx.setAttribute("font-size", "10");
+          tx.setAttribute("font-weight", "800");
+          tx.textContent = e.branch.toUpperCase();
+          edgesSvg.appendChild(tx);
+        }
       });
     }
 
@@ -460,7 +498,19 @@
       const box = document.getElementById("wfConfig");
       const edge = selEdge ? wf.graph_data.edges.find((e) => e.id === selEdge) : null;
       if (edge) {
-        box.innerHTML = `<div class="hd"><span>Connection</span></div><div class="body"><div class="hint" style="margin-bottom:12px">Selected edge connecting two nodes.</div><button class="btn danger sm" id="btnDelEdge">${icon("trash")} Delete connection</button></div>`;
+        const fromNode = wf.graph_data.nodes.find((n) => n.id === edge.from);
+        const isCondEdge = fromNode?.type === "condition";
+        box.innerHTML = `<div class="hd"><span>Connection</span></div><div class="body">
+          <div class="hint" style="margin-bottom:12px">Selected edge connecting two nodes. All edges leaving a trigger or action run in parallel (fan-out).</div>
+          ${isCondEdge ? `<label class="field"><span>Condition Branch</span>
+            <select class="select" id="cfgEdgeBr">
+              <option value="" ${!edge.branch ? "selected" : ""}>Always (legacy)</option>
+              <option value="true" ${edge.branch === "true" ? "selected" : ""}>If TRUE (green)</option>
+              <option value="false" ${edge.branch === "false" ? "selected" : ""}>If FALSE (red)</option>
+            </select></label>` : ""}
+          <button class="btn danger sm" id="btnDelEdge">${icon("trash")} Delete connection</button></div>`;
+        const brSel = document.getElementById("cfgEdgeBr");
+        if (brSel) brSel.onchange = () => { edge.branch = brSel.value || ""; renderEdges(); };
         document.getElementById("btnDelEdge").onclick = () => { wf.graph_data.edges = wf.graph_data.edges.filter((x) => x.id !== edge.id); selEdge = null; renderEdges(); renderConfig(); refreshVal(); };
         return;
       }
@@ -505,8 +555,10 @@
         const ch = node.subtype === "send_whatsapp" ? "whatsapp" : "email";
         const avail = templates.filter((t) => t.channel === ch && (!t.product_id || t.product_id === wf.product_id));
         const curT = avail.find((x) => x.id === c.templateId);
-        fields += `<label class="field"><span>${ch === "whatsapp" ? "WhatsApp" : "Email"} Template <span class="req">*</span></span><select class="select" id="cfgTpl"><option value="">— pick a template —</option>${avail.map((t) => `<option value="${t.id}" ${c.templateId === t.id ? "selected" : ""}>${esc(t.name)}${t.product_id ? "" : " (global)"}</option>`).join("")}</select></label>
-          ${curT ? `<div class="hint"><b>Preview:</b> ${esc(NexusTemplates.resolveTemplate(curT, NexusTemplates.sampleContext(curT, { products, pipelines, leads }))).slice(0, 140)}</div>` : ""}`;
+        fields += `<label class="field"><span>${ch === "whatsapp" ? "WhatsApp" : "Email"} Template</span><select class="select" id="cfgTpl"><option value="">— None (use custom message below) —</option>${avail.map((t) => `<option value="${t.id}" ${c.templateId === t.id ? "selected" : ""}>${esc(t.name)}${t.product_id ? "" : " (global)"}</option>`).join("")}</select></label>
+          ${curT ? `<div class="hint" style="margin-bottom:8px"><b>Preview:</b> ${esc(NexusTemplates.resolveTemplate(curT, NexusTemplates.sampleContext(curT, { products, pipelines, leads }))).slice(0, 140)}</div>` : `
+            ${ch === "email" ? `<label class="field"><span>Custom Subject</span><input class="input" id="cfgSubj" value="${esc(c.subject || "")}" placeholder="Follow-up from NexusCRM"></label>` : ""}
+            <label class="field"><span>Custom Message <span class="req">*</span></span><textarea class="textarea" id="cfgMsg" style="min-height:80px" placeholder="Hi {{customer_name}}, thanks for contacting us!">${esc(c.message || "")}</textarea></label>`}`;
       } else if (node.subtype === "assign_lead") {
         fields += `<label class="field"><span>Assignment Rule</span><select class="select" id="cfgRule"><option value="">— pick a rule —</option>${prodRules.map((r) => `<option value="${r.id}" ${c.ruleId === r.id ? "selected" : ""}>${esc(r.name)}</option>`).join("")}</select></label>`;
       } else if (node.subtype === "assign_user") {
@@ -551,7 +603,7 @@
         };
       }
       const bind = (id, key, isNum = false) => { const el = document.getElementById(id); if (el) el.onchange = el.oninput = () => { c[key] = isNum ? Number(el.value || 0) : el.value; renderNodes(); refreshVal(); if (id === "cfgTpl") renderConfig(); }; };
-      bind("cfgForm", "formId"); bind("cfgSrc", "sourceId"); bind("cfgCamp", "campaignId"); bind("cfgKw", "keyword"); bind("cfgMinVal", "minValue", true); bind("cfgTpl", "templateId"); bind("cfgRule", "ruleId");
+      bind("cfgForm", "formId"); bind("cfgSrc", "sourceId"); bind("cfgCamp", "campaignId"); bind("cfgKw", "keyword"); bind("cfgMinVal", "minValue", true); bind("cfgTpl", "templateId"); bind("cfgSubj", "subject"); bind("cfgMsg", "message"); bind("cfgRule", "ruleId");
       bind("cfgUser", "userId"); bind("cfgStage", "stageId"); bind("cfgAmt", "amount", true); bind("cfgUnit", "unit");
       bind("cfgFld", "field"); bind("cfgOp", "operator"); bind("cfgVal", "value"); bind("cfgTask", "title"); bind("cfgAiCh", "channel");
       document.getElementById("cfgAddAfter").onclick = () => openAddAfterModal(node);
@@ -649,30 +701,39 @@
       const starts = wf.graph_data.nodes.filter((n) => n.type === "trigger");
       if (!starts.length) return toast("No trigger node found", "err");
       const lines = [];
-      starts.forEach((start, si) => {
-        lines.push(`<span style="color:#3b82f6;font-weight:700">▶ Trigger ${si + 1}</span> — ${esc(wfLabel(start))}: ${wfSummary(start)}`);
-        let cur = start, guard = 0;
-        while (cur && guard++ < 40) {
-          const next = wf.graph_data.edges.find((e) => e.from === cur.id);
-          if (!next) break;
-          cur = wf.graph_data.nodes.find((n) => n.id === next.to);
-          if (!cur || cur.type === "trigger") break;
-          const col = { condition: "#f59e0b", action: "#10b981", delay: "#8b5cf6" }[cur.type] || "#64748b";
-          lines.push(`  <span style="color:${col}">▸ ${WF_TYPES[cur.type].label}</span> — ${esc(wfLabel(cur))}: ${wfSummary(cur)}`);
-          if (cur.subtype === "send_whatsapp" || cur.subtype === "send_email") {
-            const t = templates.find((x) => x.id === cur.config?.templateId);
-            if (t) lines.push(`    <span style="color:#94a3b8">… preview: "${esc(NexusTemplates.resolveTemplate(t, NexusTemplates.sampleContext(t, { products, pipelines, leads }))).slice(0, 90)}"</span>`);
+      let totalNodes = 0;
+      const walk = (node, depth, branchTag, seen) => {
+        if (seen.has(node.id) || depth > 25) return;
+        seen.add(node.id);
+        const pad = "&nbsp;&nbsp;".repeat(depth);
+        const col = { trigger: "#3b82f6", condition: "#f59e0b", action: "#10b981", delay: "#8b5cf6" }[node.type] || "#64748b";
+        const tag = branchTag ? `<span style="color:${branchTag === "true" ? "#10b981" : "#ef4444"};font-weight:700">[${branchTag.toUpperCase()}]</span> ` : "";
+        if (node.type === "trigger") {
+          lines.push(`<span style="color:#3b82f6;font-weight:700">▶ Trigger</span> — ${esc(wfLabel(node))}: ${wfSummary(node)}`);
+        } else {
+          totalNodes++;
+          lines.push(`${pad}${tag}<span style="color:${col}">▸ ${WF_TYPES[node.type].label}</span> — ${esc(wfLabel(node))}: ${wfSummary(node)}`);
+          if (node.subtype === "send_whatsapp" || node.subtype === "send_email") {
+            const t = templates.find((x) => x.id === node.config?.templateId);
+            const prev = t ? NexusTemplates.resolveTemplate(t, NexusTemplates.sampleContext(t, { products, pipelines, leads })) : (node.config?.message || "");
+            if (prev) lines.push(`${pad}&nbsp;&nbsp;<span style="color:#94a3b8">… preview: "${esc(prev).slice(0, 90)}"</span>`);
           }
-          if (cur.subtype === "assign_lead") {
-            const rl = rules.find((x) => x.id === cur.config?.ruleId);
-            if (rl) lines.push(`    <span style="color:#94a3b8">… runs rule: "${esc(rl.name)}"</span>`);
+          if (node.subtype === "assign_lead") {
+            const rl = rules.find((x) => x.id === node.config?.ruleId);
+            if (rl) lines.push(`${pad}&nbsp;&nbsp;<span style="color:#94a3b8">… runs rule: "${esc(rl.name)}"</span>`);
           }
         }
-        lines.push("");
-      });
-      lines.push(`<span style="color:#10b981">✔ Test run complete</span> — ${starts.length} trigger branch(es) verified`);
+        const outs = wf.graph_data.edges
+          .filter((e) => e.from === node.id)
+          .map((e) => ({ edge: e, target: wf.graph_data.nodes.find((n) => n.id === e.to) }))
+          .filter((x) => x.target && x.target.type !== "trigger")
+          .sort((a, b) => a.target.y - b.target.y);
+        outs.forEach(({ edge, target }) => walk(target, depth + 1, edge.branch || "", new Set(seen)));
+      };
+      starts.forEach((s) => { walk(s, 0, "", new Set()); lines.push(""); });
+      lines.push(`<span style="color:#10b981">✔ Test run complete</span> — ${starts.length} trigger(s), ${totalNodes} step(s) across all connected branches`);
       lines.push(`<span style="color:#64748b">Context: product = ${esc(prod?.name || "—")}</span>`);
-      openModal({ title: `Test run — ${wf.name}`, width: 660, body: `<div class="wf-runlog">${lines.join("<br>")}</div>` });
+      openModal({ title: `Test run — ${wf.name}`, width: 680, body: `<div class="wf-runlog">${lines.join("<br>")}</div>` });
     };
 
     applyTransform(); renderNodes(); renderEdges(); renderConfig();
