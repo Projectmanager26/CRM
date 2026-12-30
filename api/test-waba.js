@@ -1,8 +1,10 @@
 const { resolveWabaConfig } = require("./_db");
+const { requireAuth } = require("./_auth");
 
 module.exports = async function handler(req, res) {
+  const sess = requireAuth(req, res, { adminOnly: true }); if (!sess) return;
   try {
-    const companyId = req.query.company_id || req.body?.companyId || null;
+    const companyId = req.query.company_id || req.body?.companyId || sess.cid || null;
     const cfg = await resolveWabaConfig(companyId);
     if (cfg?._error) return res.status(500).json({ ok: false, error: cfg._error });
     if (!cfg || !cfg.phone_id || !cfg.access_token) {

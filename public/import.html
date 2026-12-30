@@ -334,9 +334,9 @@
         });
       }
       if (cfg.triggerWorkflow) {
-        fetch("/api/trigger-workflow", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ companyId, triggerType: "new_lead", productId: lead.product_id, sourceId: lead.source_id, campaignId: lead.campaign_id, leadId: lead.id, leadName: lead.name })
+        NexusAuth.authFetch("/api/trigger-workflow", {
+          method: "POST",
+          body: JSON.stringify({ companyId, triggerType: "new_lead", productId: lead.product_id, sourceId: lead.source_id, campaignId: lead.campaign_id, leadId: lead.id, leadName: lead.name, dealValue: Number(lead.deal_value || 0) })
         }).catch(() => {});
       }
     }

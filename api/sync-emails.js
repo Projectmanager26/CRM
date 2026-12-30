@@ -1,5 +1,6 @@
 const { ImapFlow } = require("imapflow");
-const { sbGet, sbPost, fetchCompanySettings, createNotification, isBlockedContact, lookupSourceByUtmOrName } = require("./_db");
+const { sbGet, sbPost, fetchCompanySettings, createNotification, isBlockedContact, lookupSourceByUtmOrName, escapeHtml } = require("./_db");
+const { requireAuth } = require("./_auth");
 const { triggerWorkflowsForEvent } = require("./trigger-workflow");
 
 function extractText(rawBuf) {
@@ -11,8 +12,9 @@ function extractText(rawBuf) {
 
 module.exports = async function handler(req, res) {
   if (req.method !== "POST" && req.method !== "GET") return res.status(405).json({ ok: false, error: "Method not allowed" });
+  const sess = requireAuth(req, res); if (!sess) return;
   try {
-    const companyId = req.body?.companyId || req.query.company_id;
+    const companyId = req.body?.companyId || req.query.company_id || sess.cid;
     if (!companyId) return res.status(400).json({ ok: false, error: "companyId required." });
     const s = await fetchCompanySettings(companyId);
     const user = String(s?.gmail_user || "").trim(), pass = String(s?.gmail_app_password || "").trim();
@@ -49,7 +51,7 @@ module.exports = async function handler(req, res) {
             }
             if (lead?.id) {
               await sbPost("nexora_messages", { company_id: companyId, lead_id: lead.id, channel: "email", channel_label: user, direction: "inbound", recipient: fromEmail, subject, body: textBody, status: "received", external_id: extId });
-              await createNotification(companyId, { icon: "fa-envelope", color: "#ea4335", text: `<b>${fromName}</b>: ${subject}` });
+              await createNotification(companyId, { icon: "fa-envelope", color: "#ea4335", text: `<b>${escapeHtml(fromName)}</b>: ${escapeHtml(subject)}` });
               await triggerWorkflowsForEvent({
                 companyId,
                 triggerType: "email_received",

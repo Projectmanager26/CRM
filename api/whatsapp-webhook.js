@@ -1,6 +1,7 @@
+const crypto = require("crypto");
 const {
   getSupabaseEnv, sbGet, sbPost, sbPatch, fetchCompanySettings, resolveWabaConfig,
-  createNotification, generateAiReply, sendWhatsAppMessage, isBlockedContact
+  createNotification, generateAiReply, sendWhatsAppMessage, isBlockedContact, escapeHtml
 } = require("./_db");
 const { triggerWorkflowsForEvent } = require("./trigger-workflow");
 
@@ -18,6 +19,13 @@ module.exports = async function handler(req, res) {
 
   if (req.method === "POST") {
     try {
+      // Optional Meta HMAC-SHA256 signature verification (enforced whenever META_APP_SECRET is configured)
+      if (process.env.META_APP_SECRET) {
+        const sig = String(req.headers?.["x-hub-signature-256"] || "");
+        const expected = "sha256=" + crypto.createHmac("sha256", process.env.META_APP_SECRET).update(JSON.stringify(req.body || {})).digest("hex");
+        const okSig = sig.length === expected.length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected));
+        if (!okSig) return res.status(403).json({ ok: false, error: "Invalid webhook signature." });
+      }
       const change = req.body?.entry?.[0]?.changes?.[0]?.value;
       if (!change) return res.status(200).json({ ok: true, ignored: true });
       const cid = cfg?.company_id || qCompanyId;
@@ -84,7 +92,7 @@ module.exports = async function handler(req, res) {
         recipient: `+${fromPhone}`, body: textBody, status: "received", external_id: extId
       });
 
-      await createNotification(cid, { icon: "fa-whatsapp", color: "#25d366", text: `<b>${contactName}</b>: "${textBody.slice(0, 65)}"` });
+      await createNotification(cid, { icon: "fa-whatsapp", color: "#25d366", text: `<b>${escapeHtml(contactName)}</b>: "${escapeHtml(textBody.slice(0, 65))}"` });
 
       // Direct AI auto-reply using isolated per-contact WhatsApp memory (for BOTH leads & inquiries)
       const autoReplyOn = s?.ai_auto_reply !== false;

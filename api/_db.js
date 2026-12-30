@@ -471,9 +471,18 @@ async function generateAiReply({ companyId, channel = "whatsapp", lead = {}, inq
   };
 }
 
+function escapeHtml(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 async function createNotification(companyId, { icon = "fa-bell", color = "#6366f1", text }) {
   if (!companyId || !text) return null;
-  return sbPost("nexora_notifications", { company_id: companyId, icon, color, text, is_read: false });
+  return sbPost("nexora_notifications", { company_id: companyId, icon, color, text: String(text).slice(0, 500), is_read: false });
 }
 
 
@@ -486,7 +495,7 @@ async function isBlockedContact(companyId, channel, value) {
 }
 
 module.exports = {
-  isBlockedContact, lookupSourceByUtmOrName,
+  isBlockedContact, lookupSourceByUtmOrName, escapeHtml,
   normalizeContactKey, fetchAiMemory, upsertAiMemory,
   parseApiKeys, buildAiCandidates, callLlmWithFallback,
   getSupabaseEnv, sbHeaders, sbGetDetailed, sbGet, sbPost, sbPatch, sbDelete,

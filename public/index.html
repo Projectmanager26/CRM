@@ -208,7 +208,7 @@
           <div class="card-head"><h3>Recent activity</h3></div>
           <div class="card-body" style="padding-top:6px">
             <div class="feed">${activities.slice(0, 8).map((a) => `
-              <div class="feed-item"><div class="feed-dot"></div><div><div>${a.content}</div><div class="t">${timeAgo(a.created_at)}</div></div></div>`).join("") || '<div class="empty">No activity yet.</div>'}</div>
+              <div class="feed-item"><div class="feed-dot"></div><div><div>${NexusUI.sanitizeHtml(a.content)}</div><div class="t">${timeAgo(a.created_at)}</div></div></div>`).join("") || '<div class="empty">No activity yet.</div>'}</div>
           </div>
         </div>
       </div>`;

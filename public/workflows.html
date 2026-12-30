@@ -262,7 +262,7 @@
 
     document.getElementById("fProd").onchange = (e) => { filterProd = e.target.value; render(); };
     document.getElementById("btnRunDue").onclick = async () => {
-      const r = await fetch("/api/run-workflows", { method: "POST" });
+      const r = await NexusAuth.authFetch("/api/run-workflows", { method: "POST" });
       const d = await r.json().catch(() => ({}));
       toast(d.ok ? `Executed ${d.processed || 0} due workflow run(s)!` : (d.error || "Run failed"), d.ok ? "ok" : "err");
     };
@@ -279,7 +279,7 @@
         footer: `<button class="btn" onclick="closeModal()">Close</button><button class="btn primary" id="btnFlushNow">${icon("play")} Run Due Jobs Now</button>`,
         onMount: (m) => {
           m.querySelector("#btnFlushNow").onclick = async () => {
-            const r = await fetch("/api/run-workflows", { method: "POST" });
+            const r = await NexusAuth.authFetch("/api/run-workflows", { method: "POST" });
             const d = await r.json().catch(() => ({}));
             toast(d.ok ? `Processed ${d.processed || 0} due run(s)!` : (d.error || "Failed"), d.ok ? "ok" : "err");
             closeModal();

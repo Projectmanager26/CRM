@@ -636,8 +636,8 @@
         await NexoraDB.addActivity(cid, lead?.id || null, "form", `Preview submission on <b>${esc(curForm.name)}</b> → source <b>${esc(attr.source?.name || "Unknown")}</b>`);
         let wfMsg = "";
         try {
-          const wr = await fetch("/api/trigger-workflow", {
-            method: "POST", headers: { "Content-Type": "application/json" },
+          const wr = await NexusAuth.authFetch("/api/trigger-workflow", {
+            method: "POST",
             body: JSON.stringify({ companyId: cid, triggerType: "form_submitted", productId: curForm.product_id, formId: curForm.id, sourceId: attr.source?.id || null, campaignId: attr.campaign?.id || null, dealValue: amount, formData: { [curForm.id]: payload }, leadId: lead?.id || null, leadName: name })
           });
           const wd = await wr.json().catch(() => ({}));

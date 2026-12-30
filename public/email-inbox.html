@@ -45,7 +45,7 @@
 
     root.querySelectorAll("[data-tab]").forEach((t) => { t.onclick = () => { tab = t.dataset.tab; render(); }; });
     document.getElementById("btnSyncMail").onclick = async () => {
-      const r = await fetch("/api/sync-emails", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId }) });
+      const r = await NexusAuth.authFetch("/api/sync-emails", { method: "POST", body: JSON.stringify({ companyId }) });
       const d = await r.json().catch(() => ({}));
       toast(d.ok ? `Synced ${d.synced || 0} emails` : (d.error || "Gmail sync unavailable"), d.ok ? "ok" : "err");
       load();
@@ -88,14 +88,14 @@
     document.getElementById("mBody").innerHTML = msgs.map((m) => `<div class="bubble ${m.direction === "inbound" ? "them" : "me"}">${m.subject ? `<b>${esc(m.subject)}</b>\n` : ""}${esc(m.body)}<span class="ts">${fmtTime(m.created_at)}</span></div>`).join("") || '<div class="empty">No emails yet.</div>';
 
     document.getElementById("btnAi").onclick = async () => {
-      const r = await fetch("/api/ai-reply", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId, channel: "email", lead: l }) });
+      const r = await NexusAuth.authFetch("/api/ai-reply", { method: "POST", body: JSON.stringify({ companyId, channel: "email", lead: l }) });
       const d = await r.json().catch(() => ({}));
       if (d.ok) document.getElementById("mInp").value = d.reply; else toast(d.error || "AI not configured", "err");
     };
     document.getElementById("mForm").onsubmit = async (e) => {
       e.preventDefault();
       const subject = document.getElementById("mSubj").value.trim(), text = document.getElementById("mInp").value.trim();
-      const r = await fetch("/api/send-email", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId, to: l.email, subject, body: text }) });
+      const r = await NexusAuth.authFetch("/api/send-email", { method: "POST", body: JSON.stringify({ companyId, to: l.email, subject, body: text }) });
       const d = await r.json().catch(() => ({}));
       await NexoraDB.logMessage(companyId, { lead_id: l.id, channel: "email", direction: "outbound", recipient: l.email, subject, body: text, status: d.ok ? "sent" : "logged" });
       toast(d.ok ? "Email sent!" : (d.error || "Logged locally"), d.ok ? "ok" : "info");

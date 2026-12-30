@@ -1,71 +1,20 @@
-const crypto = require("crypto");
 const { getSupabaseEnv, sbGet, sbPost, sbPatch } = require("./_db");
+const {
+  ADMIN_ROLES, LOCK_WINDOW_MIN,
+  safeEqStr, hashPassword, verifyHash, signToken, verifyToken,
+  getBearer, getClientIp, checkLoginRateLimit, recordLoginAttempt, logAudit
+} = require("./_auth");
 
-const ADMIN_ROLES = new Set(["super_admin", "company_admin", "Admin"]);
 const TOKEN_TTL_MS = 7 * 24 * 3600 * 1000;
-
-function getAuthSecret() {
-  if (process.env.AUTH_SECRET && process.env.AUTH_SECRET.trim()) {
-    return process.env.AUTH_SECRET.trim();
-  }
-  const { supaKey } = getSupabaseEnv();
-  return crypto.createHash("sha256").update(`nexuscrm_auth_v10:${supaKey || "local-demo"}`).digest("hex");
-}
-
-function hashPassword(plain) {
-  const salt = crypto.randomBytes(16).toString("hex");
-  const hash = crypto.scryptSync(String(plain), salt, 64).toString("hex");
-  return `scrypt$${salt}$${hash}`;
-}
-
-function verifyHash(plain, storedHash) {
-  if (!storedHash || !String(storedHash).startsWith("scrypt$")) return false;
-  const parts = String(storedHash).split("$");
-  if (parts.length !== 3) return false;
-  const [, salt, hex] = parts;
-  const derived = crypto.scryptSync(String(plain), salt, 64);
-  const expected = Buffer.from(hex, "hex");
-  if (derived.length !== expected.length) return false;
-  return crypto.timingSafeEqual(derived, expected);
-}
-
-function safeEqStr(a, b) {
-  const ba = Buffer.from(String(a || ""), "utf8");
-  const bb = Buffer.from(String(b || ""), "utf8");
-  if (ba.length !== bb.length || ba.length === 0) return false;
-  return crypto.timingSafeEqual(ba, bb);
-}
 
 function verifyUserPassword(userRow, plain) {
   if (userRow?.password_hash && String(userRow.password_hash).startsWith("scrypt$")) {
     return { ok: verifyHash(plain, userRow.password_hash), needsUpgrade: false };
   }
-  // One-time seamless migration for legacy plaintext rows
   if (userRow?.password && safeEqStr(plain, userRow.password)) {
     return { ok: true, needsUpgrade: true };
   }
   return { ok: false, needsUpgrade: false };
-}
-
-function signToken(payload) {
-  const body = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
-  const sig = crypto.createHmac("sha256", getAuthSecret()).update(body).digest("base64url");
-  return `${body}.${sig}`;
-}
-
-function verifyToken(token) {
-  if (!token || typeof token !== "string" || !token.includes(".")) return null;
-  const [body, sig] = token.split(".");
-  if (!body || !sig) return null;
-  const expected = crypto.createHmac("sha256", getAuthSecret()).update(body).digest("base64url");
-  if (!safeEqStr(sig, expected)) return null;
-  try {
-    const data = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
-    if (!data?.uid || !data?.exp || Date.now() > Number(data.exp)) return null;
-    return data;
-  } catch {
-    return null;
-  }
 }
 
 function publicUser(u) {
@@ -83,11 +32,6 @@ function publicUser(u) {
   };
 }
 
-function getBearer(req) {
-  const h = String(req.headers?.authorization || "");
-  return h.toLowerCase().startsWith("bearer ") ? h.slice(7).trim() : "";
-}
-
 module.exports = async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ ok: false, error: "Method not allowed" });
   const { action } = req.body || {};
@@ -99,26 +43,36 @@ module.exports = async function handler(req, res) {
     }
 
     if (action === "status") {
-      const users = await sbGet("nexora_users?select=id,password_hash,password&limit=50");
-      return res.status(200).json({
-        ok: true,
-        hasUsers: users.length > 0,
-        needsSetup: users.length === 0
-      });
+      const users = await sbGet("nexora_users?select=id&limit=1");
+      return res.status(200).json({ ok: true, hasUsers: users.length > 0, needsSetup: users.length === 0 });
     }
 
     if (action === "login") {
       const email = String(req.body?.email || "").trim().toLowerCase();
       const password = String(req.body?.password || "");
+      const ip = getClientIp(req);
       if (!email || !password) return res.status(400).json({ ok: false, error: "Email and password are required." });
+
+      const rl = await checkLoginRateLimit(email);
+      if (rl.blocked) {
+        return res.status(429).json({ ok: false, error: `Too many failed attempts. Try again in ${LOCK_WINDOW_MIN} minutes.` });
+      }
 
       const rows = await sbGet(`nexora_users?email=ilike.${encodeURIComponent(email)}&limit=1`);
       const u = rows[0];
-      if (!u) return res.status(401).json({ ok: false, error: "Invalid email or password." });
-      if (u.active === false) return res.status(403).json({ ok: false, error: "Account is deactivated. Contact an Admin." });
+      if (!u) {
+        await recordLoginAttempt(email, false, ip);
+        return res.status(401).json({ ok: false, error: "Invalid email or password." });
+      }
+      if (u.active === false) {
+        return res.status(403).json({ ok: false, error: "Account is deactivated. Contact an Admin." });
+      }
 
       const check = verifyUserPassword(u, password);
-      if (!check.ok) return res.status(401).json({ ok: false, error: "Invalid email or password." });
+      if (!check.ok) {
+        await recordLoginAttempt(email, false, ip);
+        return res.status(401).json({ ok: false, error: "Invalid email or password." });
+      }
 
       const nowIso = new Date().toISOString();
       const patch = { last_login_at: nowIso };
@@ -128,8 +82,8 @@ module.exports = async function handler(req, res) {
         patch.password_updated_at = nowIso;
       }
       await sbPatch(`nexora_users?id=eq.${encodeURIComponent(u.id)}`, patch);
+      await recordLoginAttempt(email, true, ip);
 
-      // Resolve default workspace for super_admin with null company_id
       let cid = u.company_id || null;
       if (!cid) {
         const comps = await sbGet("nexora_companies?select=id&order=created_at.asc&limit=1");
@@ -141,6 +95,7 @@ module.exports = async function handler(req, res) {
         name: userObj.name, role: userObj.role, isAdmin: userObj.isAdmin,
         exp: Date.now() + TOKEN_TTL_MS
       });
+      await logAudit(cid, { uid: userObj.id, email: userObj.email }, "login", "user", userObj.id, { upgradedToHash: check.needsUpgrade }, req);
       return res.status(200).json({ ok: true, token, user: userObj, upgradedToHash: check.needsUpgrade });
     }
 
@@ -164,8 +119,8 @@ module.exports = async function handler(req, res) {
       const name = String(req.body?.name || "").trim();
       const email = String(req.body?.email || "").trim().toLowerCase();
       const password = String(req.body?.password || "");
-      if (!name || !email || password.length < 6) {
-        return res.status(400).json({ ok: false, error: "Name, email, and password (min 6 chars) are required." });
+      if (!name || !email || password.length < 8) {
+        return res.status(400).json({ ok: false, error: "Name, email, and password (min 8 chars) are required." });
       }
       let comp = (await sbGet("nexora_companies?select=id&order=created_at.asc&limit=1"))[0];
       if (!comp) comp = await sbPost("nexora_companies", { name: "NexusCRM Workspace", industry: "Universal", plan: "Pro" });
@@ -181,6 +136,7 @@ module.exports = async function handler(req, res) {
         name: userObj.name, role: userObj.role, isAdmin: true,
         exp: Date.now() + TOKEN_TTL_MS
       });
+      await logAudit(userObj.company_id, { uid: userObj.id, email: userObj.email }, "setup_admin", "user", userObj.id, {}, req);
       return res.status(200).json({ ok: true, token, user: userObj });
     }
 
@@ -197,11 +153,10 @@ module.exports = async function handler(req, res) {
       const check = verifyUserPassword(u, currentPassword);
       if (!check.ok) return res.status(401).json({ ok: false, error: "Current password is incorrect." });
       const ok = await sbPatch(`nexora_users?id=eq.${encodeURIComponent(u.id)}`, {
-        password_hash: hashPassword(newPassword),
-        password: "",
-        password_updated_at: new Date().toISOString()
+        password_hash: hashPassword(newPassword), password: "", password_updated_at: new Date().toISOString()
       });
       if (!ok) return res.status(500).json({ ok: false, error: "Failed to update password." });
+      await logAudit(u.company_id, sess, "change_password", "user", u.id, {}, req);
       return res.status(200).json({ ok: true });
     }
 
@@ -227,7 +182,8 @@ module.exports = async function handler(req, res) {
         password: "", password_hash: hashPassword(password),
         password_updated_at: new Date().toISOString(), active: true
       });
-      if (!created?.id) return res.status(500).json({ ok: false, error: "Failed to create user (check Supabase logs)." });
+      if (!created?.id) return res.status(500).json({ ok: false, error: "Failed to create user." });
+      await logAudit(companyId, sess, "admin_create_user", "user", created.id, { email, role }, req);
       return res.status(200).json({ ok: true, user: publicUser(created) });
     }
 
@@ -247,12 +203,20 @@ module.exports = async function handler(req, res) {
         return res.status(403).json({ ok: false, error: "Cannot reset password for another workspace." });
       }
       const ok = await sbPatch(`nexora_users?id=eq.${encodeURIComponent(userId)}`, {
-        password_hash: hashPassword(newPassword),
-        password: "",
-        password_updated_at: new Date().toISOString()
+        password_hash: hashPassword(newPassword), password: "", password_updated_at: new Date().toISOString()
       });
       if (!ok) return res.status(500).json({ ok: false, error: "Failed to reset password." });
+      await logAudit(target.company_id, sess, "admin_reset_password", "user", target.id, { targetEmail: target.email }, req);
       return res.status(200).json({ ok: true });
+    }
+
+    if (action === "audit_logs") {
+      const sess = verifyToken(getBearer(req));
+      if (!sess) return res.status(401).json({ ok: false, error: "Please sign in first." });
+      if (!ADMIN_ROLES.has(sess.role)) return res.status(403).json({ ok: false, error: "Admin permission required." });
+      const cid = req.body?.companyId || sess.cid;
+      const rows = await sbGet(`nexora_audit_logs?company_id=eq.${encodeURIComponent(cid)}&order=created_at.desc&limit=100`);
+      return res.status(200).json({ ok: true, logs: rows });
     }
 
     return res.status(400).json({ ok: false, error: "Unknown auth action." });

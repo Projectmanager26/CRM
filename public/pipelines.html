@@ -136,8 +136,8 @@
         const st = pStages.find((s) => s.id === col.dataset.stage);
         await NexoraDB.updateLead(d.id, { stage_id: col.dataset.stage });
         await NexoraDB.addActivity(companyId, d.id, "stage", `Deal <b>${esc(d.name)}</b> moved to <b>${esc(st?.name || "")}</b>`);
-        fetch("/api/trigger-workflow", {
-          method: "POST", headers: { "Content-Type": "application/json" },
+        NexusAuth.authFetch("/api/trigger-workflow", {
+          method: "POST",
           body: JSON.stringify({ companyId, triggerType: "stage_change", productId: selProdId, sourceId: d.source_id, campaignId: d.campaign_id, leadId: d.id, leadName: d.name, stageId: col.dataset.stage, stageName: st?.name || "", stageType: st?.stage_type || "open", dealValue: Number(d.deal_value || 0) })
         }).catch(() => {});
         toast(`Moved to ${st?.name || "stage"}`);
@@ -205,13 +205,13 @@
             await NexoraDB.updateLead(d.id, draft);
             if (draft.stage_id !== d.stage_id) {
               const st = pStages.find((s) => s.id === draft.stage_id);
-              fetch("/api/trigger-workflow", {
-                method: "POST", headers: { "Content-Type": "application/json" },
+              NexusAuth.authFetch("/api/trigger-workflow", {
+                method: "POST",
                 body: JSON.stringify({ companyId, triggerType: "stage_change", productId: selProdId, sourceId: draft.source_id, campaignId: draft.campaign_id, leadId: d.id, leadName: draft.name, stageId: draft.stage_id, stageName: st?.name || "", stageType: st?.stage_type || "open", dealValue: Number(draft.deal_value || 0) })
               }).catch(() => {});
             } else if (Number(draft.deal_value || 0) !== Number(d.deal_value || 0) && Number(draft.deal_value || 0) > 0) {
-              fetch("/api/trigger-workflow", {
-                method: "POST", headers: { "Content-Type": "application/json" },
+              NexusAuth.authFetch("/api/trigger-workflow", {
+                method: "POST",
                 body: JSON.stringify({ companyId, triggerType: "deal_value_threshold", productId: selProdId, sourceId: draft.source_id, campaignId: draft.campaign_id, leadId: d.id, leadName: draft.name, dealValue: Number(draft.deal_value || 0) })
               }).catch(() => {});
             }
@@ -223,8 +223,8 @@
               if (res?.user) toast(`Assigned to ${res.user.name} via ${res.rule.name}`, "info");
             }
             await NexoraDB.addActivity(companyId, created.id, "deal", `New deal <b>${esc(created.name)}</b> created (${money(created.deal_value)})`);
-            fetch("/api/trigger-workflow", {
-              method: "POST", headers: { "Content-Type": "application/json" },
+            NexusAuth.authFetch("/api/trigger-workflow", {
+              method: "POST",
               body: JSON.stringify({ companyId, triggerType: "new_lead", productId: selProdId, sourceId: draft.source_id, campaignId: draft.campaign_id, leadId: created.id, leadName: created.name, dealValue: Number(created.deal_value || 0) })
             }).catch(() => {});
             toast("Deal created");

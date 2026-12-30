@@ -1,8 +1,10 @@
 const { sbGet, sbPost, sbPatch, sbDelete, resolveWabaConfig } = require("./_db");
+const { requireAuth } = require("./_auth");
 
 module.exports = async function handler(req, res) {
+  const sess = requireAuth(req, res); if (!sess) return;
   try {
-    const companyId = req.query.company_id || req.body?.companyId;
+    const companyId = req.query.company_id || req.body?.companyId || sess.cid;
     if (!companyId) return res.status(400).json({ ok: false, error: "companyId required." });
     const cfg = await resolveWabaConfig(companyId);
     if (!cfg || !cfg.waba_id || !cfg.access_token) {

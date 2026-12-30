@@ -479,7 +479,8 @@ window.NexusAssignment = (function () {
         user_id: userId, user_name: user?.name || 'Unknown'
       });
       if (typeof fetch === 'function') {
-        fetch('/api/trigger-workflow', {
+        const doFetch = (typeof window !== 'undefined' && window.NexusAuth && window.NexusAuth.authFetch) || fetch;
+        doFetch('/api/trigger-workflow', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             companyId, triggerType: 'lead_assigned',

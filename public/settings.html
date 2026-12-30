@@ -44,7 +44,7 @@
     const tabs = [
       ["general","General"],["waba","Meta WABA"],["mail","Mail Setup"],["ai","AI Setup"],
       ["team","Team"],["fields","Custom Fields"],["integrations","Integrations"],["api","API Keys"],
-      ["blocked","Blocked"],["appearance","Appearance"],["data","Data & Workspaces"]
+      ["blocked","Blocked"],["audit","Audit Logs"],["appearance","Appearance"],["data","Data & Workspaces"]
     ];
     const root = document.getElementById("cfgRoot");
     root.innerHTML = `
@@ -53,7 +53,7 @@
       <div id="cfgBody"></div>`;
     root.querySelectorAll("[data-tab]").forEach((t) => { t.onclick = () => { tab = t.dataset.tab; render(); }; });
     const body = document.getElementById("cfgBody");
-    ({ general: rGeneral, waba: rWaba, mail: rMail, ai: rAi, team: rTeam, fields: rFields, integrations: rIntegrations, api: rApi, blocked: rBlocked, appearance: rAppearance, data: rData })[tab](body);
+    ({ general: rGeneral, waba: rWaba, mail: rMail, ai: rAi, team: rTeam, fields: rFields, integrations: rIntegrations, api: rApi, blocked: rBlocked, audit: rAudit, appearance: rAppearance, data: rData })[tab](body);
   }
 
   function rGeneral(body) {
@@ -91,7 +91,7 @@
       toast("Meta WABA settings saved!"); load();
     };
     document.getElementById("btnTestWaba").onclick = async () => {
-      const r = await fetch(`/api/test-waba?company_id=${encodeURIComponent(companyId)}`);
+      const r = await authFetch(`/api/test-waba?company_id=${encodeURIComponent(companyId)}`);
       const d = await r.json().catch(() => ({}));
       toast(d.ok ? `Connected! ${d.display_phone_number || d.phone_id}` : (d.error || "Connection failed"), d.ok ? "ok" : "err");
     };
@@ -186,7 +186,7 @@
       const btn = document.getElementById("btnTestAi");
       NexusUI.setBtnLoading(btn, true, "Testing…");
       try {
-        const r = await fetch("/api/ai-reply", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "test", companyId }) });
+        const r = await authFetch("/api/ai-reply", { method: "POST", body: JSON.stringify({ action: "test", companyId }) });
         const d = await r.json().catch(() => ({}));
         toast(d.ok ? `OK! Tier ${d.fallbackTier} (${d.providerUsed}:${d.modelUsed}) · ${d.latencyMs}ms · ${d.tokensUsed || "?"} tok` : (d.error || "AI test failed"), d.ok ? "ok" : "err");
       } catch (e) { toast(e.message, "err"); }
@@ -321,6 +321,21 @@
       ${blocked.map((b) => `<div class="toggle-row"><div><span class="badge b-gray">${esc(b.channel.toUpperCase())}</span> <b style="margin-left:6px">${esc(b.contact_value)}</b></div><button class="btn sm" data-unbl="${b.id}">Unblock</button></div>`).join("") || '<div class="empty">No blocked contacts.</div>'}
     </div></div>`;
     body.querySelectorAll("[data-unbl]").forEach((b) => { b.onclick = async () => { await NexoraDB.unblockContact(b.dataset.unbl); toast("Unblocked"); load(); }; });
+  }
+
+  async function rAudit(body) {
+    body.innerHTML = `<div class="card"><div class="card-head"><h3>Security Audit Logs</h3><button class="btn sm" id="btnRefAud">${icon("refresh")} Refresh</button></div>
+      <div class="card-body" style="padding:0"><div class="tbl-wrap"><table><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Entity</th><th>IP</th></tr></thead><tbody id="audTbody">${NexusUI.skeletonRows(3, 5)}</tbody></table></div></div></div>`;
+    const loadAud = async () => {
+      const tb = document.getElementById("audTbody");
+      if (mode === "demo") { tb.innerHTML = '<tr><td colspan="5"><div class="empty">Audit logs are recorded in Live Supabase mode.</div></td></tr>'; return; }
+      const r = await authFetch("/api/auth", { method: "POST", body: JSON.stringify({ action: "audit_logs", companyId }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.ok) { tb.innerHTML = `<tr><td colspan="5"><div class="empty">${esc(d.error || "Admin permission required.")}</div></td></tr>`; return; }
+      tb.innerHTML = (d.logs || []).map((l) => `<tr><td>${fmtTime(l.created_at)}</td><td><b>${esc(l.actor_email || "system")}</b></td><td><span class="badge b-blue">${esc(l.action)}</span></td><td>${esc(l.entity || "—")}</td><td style="font-family:monospace;font-size:11.5px;color:var(--text-muted)">${esc(l.ip || "—")}</td></tr>`).join("") || '<tr><td colspan="5"><div class="empty">No audit events recorded yet.</div></td></tr>';
+    };
+    document.getElementById("btnRefAud").onclick = loadAud;
+    loadAud();
   }
 
   function rAppearance(body) {

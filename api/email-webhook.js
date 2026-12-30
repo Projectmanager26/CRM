@@ -1,9 +1,16 @@
-const { sbGet, sbPost, createNotification, isBlockedContact, lookupSourceByUtmOrName } = require("./_db");
+const { sbGet, sbPost, createNotification, isBlockedContact, lookupSourceByUtmOrName, escapeHtml } = require("./_db");
+const { safeEqStr } = require("./_auth");
 const { triggerWorkflowsForEvent } = require("./trigger-workflow");
 
 module.exports = async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ ok: false, error: "Method not allowed" });
   try {
+    if (process.env.EMAIL_WEBHOOK_SECRET) {
+      const provided = String(req.headers?.["x-webhook-secret"] || req.query?.secret || "");
+      if (!safeEqStr(provided, process.env.EMAIL_WEBHOOK_SECRET)) {
+        return res.status(403).json({ ok: false, error: "Invalid webhook secret." });
+      }
+    }
     const cid = req.query.company_id || req.body?.company_id || null;
     const fromEmail = String(req.body?.from || req.body?.email || "").trim().toLowerCase();
     const fromName = String(req.body?.name || fromEmail.split("@")[0] || "Email Lead").trim();
@@ -24,7 +31,7 @@ module.exports = async function handler(req, res) {
     }
     if (lead?.id) {
       await sbPost("nexora_messages", { company_id: cid, lead_id: lead.id, channel: "email", channel_label: "Email", direction: "inbound", recipient: fromEmail, subject, body: textBody, status: "received" });
-      await createNotification(cid, { icon: "fa-envelope", color: "#ea4335", text: `<b>${fromName}</b>: ${subject}` });
+      await createNotification(cid, { icon: "fa-envelope", color: "#ea4335", text: `<b>${escapeHtml(fromName)}</b>: ${escapeHtml(subject)}` });
       await triggerWorkflowsForEvent({
         companyId: cid,
         triggerType: "email_received",

@@ -24,6 +24,8 @@ window.NexusUI = (function () {
   window.NexusAuth = { getToken, getCachedUser, logout, authFetch };
 
   const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  // Allow only harmless inline formatting tags (<b>, <strong>, <i>, <code>) in activity/notification strings
+  const sanitizeHtml = (s) => esc(s).replace(/&lt;(\/?(?:b|strong|i|code))&gt;/gi, "<$1>");
   const money = (n) => ((window.NEXORA_CONFIG && window.NEXORA_CONFIG.CURRENCY_SYMBOL) || "₹") + Number(n || 0).toLocaleString("en-IN");
   const num = (n) => Number(n || 0).toLocaleString("en-IN");
   const initials = (n) => String(n || "?").trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
@@ -248,8 +250,8 @@ window.NexusUI = (function () {
               if (res?.user) toast(`Assigned to ${res.user.name} via ${res.rule.name}`, "info");
             }
             await window.NexoraDB.addActivity(companyId, created.id, "deal", `New deal <b>${esc(created.name)}</b> created (${money(created.deal_value)})`);
-            fetch("/api/trigger-workflow", {
-              method: "POST", headers: { "Content-Type": "application/json" },
+            authFetch("/api/trigger-workflow", {
+              method: "POST",
               body: JSON.stringify({
                 companyId, triggerType: "new_lead",
                 productId: created.product_id, sourceId: created.source_id, campaignId: created.campaign_id,
@@ -515,7 +517,7 @@ window.NexusUI = (function () {
         openModal({
           title: "Notifications & Activity",
           width: 460,
-          body: `<div class="feed">${acts.slice(0, 12).map((a) => `<div class="feed-item"><div class="feed-dot"></div><div><div>${a.content}</div><div class="t">${timeAgo(a.created_at)}</div></div></div>`).join("") || '<div class="empty">No recent activity.</div>'}</div>`
+          body: `<div class="feed">${acts.slice(0, 12).map((a) => `<div class="feed-item"><div class="feed-dot"></div><div><div>${sanitizeHtml(a.content)}</div><div class="t">${timeAgo(a.created_at)}</div></div></div>`).join("") || '<div class="empty">No recent activity.</div>'}</div>`
         });
       };
     }
@@ -535,7 +537,7 @@ window.NexusUI = (function () {
   }
 
   return {
-    esc, money, num, initials, fmtTime, timeAgo, icon,
+    esc, sanitizeHtml, money, num, initials, fmtTime, timeAgo, icon,
     toast, setBtnLoading, skeletonRows, openModal, closeModal,
     showTopLoader, showPageLoader,
     applyTheme, applyAccent, lockedState, emptyState, bootPage

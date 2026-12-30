@@ -372,6 +372,9 @@ async function executeDueWorkflows({ runId = null, incomingText = "", formData =
 }
 
 async function handler(req, res) {
+  const { requireCronOrAuth } = require("./_auth");
+  const auth = requireCronOrAuth(req, res);
+  if (!auth) return;
   try {
     const processed = await executeDueWorkflows({ runId: req.query?.run_id || req.body?.runId || null });
     return res.status(200).json({ ok: true, processed });

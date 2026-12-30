@@ -93,7 +93,7 @@
 
     document.getElementById("fProd").onchange = (e) => { filterProd = e.target.value; render(); };
     document.getElementById("btnSyncMeta").onclick = async () => {
-      const r = await fetch(`/api/waba-templates?company_id=${encodeURIComponent(companyId)}`);
+      const r = await NexusAuth.authFetch(`/api/waba-templates?company_id=${encodeURIComponent(companyId)}`);
       const d = await r.json().catch(() => ({}));
       toast(d.ok ? `Synced ${d.synced} templates from Meta!` : (d.error || "Meta sync unavailable"), d.ok ? "ok" : "err");
       load();
@@ -133,7 +133,7 @@
     if (used.length) return toast(`Cannot delete: used by workflow "${used.map((w) => w.name).join('", "')}"`, "err");
     if (!confirm("Delete this template?")) return;
     const t = templates.find((x) => x.id === id);
-    if (t?.meta_template_name) fetch("/api/waba-templates", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId, id, meta_template_name: t.meta_template_name }) }).catch(() => {});
+    if (t?.meta_template_name) NexusAuth.authFetch("/api/waba-templates", { method: "DELETE", body: JSON.stringify({ companyId, id, meta_template_name: t.meta_template_name }) }).catch(() => {});
     await NexoraDB.deleteTemplate(id);
     toast("Template deleted", "info"); load();
   }
@@ -327,7 +327,7 @@
       if (e) return toast(e, "err");
       if (tpl.channel === "whatsapp") {
         const slug = String(tpl.meta_template_name || tpl.name).toLowerCase().replace(/[^a-z0-9_]+/g, "_");
-        const r = await fetch("/api/waba-templates", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId, name: tpl.name, meta_template_name: slug, meta_category: tpl.meta_category, meta_language: tpl.meta_language, body: tpl.body }) });
+        const r = await NexusAuth.authFetch("/api/waba-templates", { method: "POST", body: JSON.stringify({ companyId, name: tpl.name, meta_template_name: slug, meta_category: tpl.meta_category, meta_language: tpl.meta_language, body: tpl.body }) });
         const d = await r.json().catch(() => ({}));
         tpl.approval_status = d.ok ? "PENDING" : "DRAFT";
         await NexoraDB.saveTemplate(companyId, tpl);

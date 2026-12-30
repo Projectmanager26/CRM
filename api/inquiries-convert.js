@@ -1,11 +1,14 @@
 const { sbGet, sbPost, sbPatch, normalizeContactKey } = require("./_db");
+const { requireAuth } = require("./_auth");
 const { triggerWorkflowsForEvent } = require("./trigger-workflow");
 
 module.exports = async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ ok: false, error: "Method not allowed" });
+  const sess = requireAuth(req, res); if (!sess) return;
   try {
     const { companyId, inquiryId } = req.body || {};
-    if (!companyId || !inquiryId) return res.status(400).json({ ok: false, error: "companyId and inquiryId required." });
+    const cid = companyId || sess.cid;
+    if (!cid || !inquiryId) return res.status(400).json({ ok: false, error: "companyId and inquiryId required." });
     const inq = (await sbGet(`nexora_inquiries?id=eq.${encodeURIComponent(inquiryId)}&limit=1`))[0];
     if (!inq) return res.status(404).json({ ok: false, error: "Inquiry not found." });
 

@@ -130,8 +130,18 @@ async function triggerWorkflowsForEvent(evt = {}) {
 async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ ok: false, error: "Method not allowed" });
   try {
-    const { companyId, triggerType } = req.body || {};
+    const { companyId, triggerType, formId } = req.body || {};
     if (!companyId || !triggerType) return res.status(400).json({ ok: false, error: "companyId and triggerType required." });
+    const { requireAuth, verifyToken, getBearer } = require("./_auth");
+    const sess = verifyToken(getBearer(req));
+    if (!sess) {
+      // Allow ONLY public form submissions when formId genuinely belongs to companyId
+      if (triggerType !== "form_submitted" || !formId) {
+        return res.status(401).json({ ok: false, error: "Authentication required." });
+      }
+      const fRows = await sbGet(`nexora_forms?id=eq.${encodeURIComponent(formId)}&company_id=eq.${encodeURIComponent(companyId)}&select=id&limit=1`);
+      if (!fRows.length) return res.status(403).json({ ok: false, error: "Invalid form reference." });
+    }
     const out = await triggerWorkflowsForEvent(req.body);
     return res.status(200).json({ ok: true, ...out });
   } catch (err) {

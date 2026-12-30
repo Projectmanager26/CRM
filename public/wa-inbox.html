@@ -57,7 +57,7 @@
 
     root.querySelectorAll("[data-tab]").forEach((t) => { t.onclick = () => { tab = t.dataset.tab; render(); }; });
     document.getElementById("btnSyncMeta").onclick = async () => {
-      const r = await fetch(`/api/waba-templates?company_id=${encodeURIComponent(companyId)}`);
+      const r = await NexusAuth.authFetch(`/api/waba-templates?company_id=${encodeURIComponent(companyId)}`);
       const d = await r.json().catch(() => ({}));
       toast(d.ok ? `Synced ${d.synced} templates!` : (d.error || "Meta sync unavailable"), d.ok ? "ok" : "err");
       load();
@@ -272,7 +272,7 @@
     document.getElementById("btnBlk").onclick = async () => { if (!confirm(`Block ${item.phone}?`)) return; await NexoraDB.blockContact(companyId, { channel: "whatsapp", contact_value: item.phone }); chatMode === "leads" ? await NexoraDB.setLeadHidden(item.id, true) : await NexoraDB.setInquiryHidden(item.id, true); toast("Blocked", "info"); activeId = null; load(); };
     if (chatMode === "inqs") {
       document.getElementById("btnConv").onclick = async () => {
-        const r = await fetch("/api/inquiries-convert", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId, inquiryId: item.id }) });
+        const r = await NexusAuth.authFetch("/api/inquiries-convert", { method: "POST", body: JSON.stringify({ companyId, inquiryId: item.id }) });
         const d = await r.json().catch(() => ({}));
         toast(d.ok ? "Converted to lead!" : (d.error || "Conversion failed"), d.ok ? "ok" : "err");
         activeId = null; load();
@@ -286,7 +286,7 @@
     cb.scrollTop = cb.scrollHeight;
 
     document.getElementById("btnAi").onclick = async () => {
-      const r = await fetch("/api/ai-reply", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId, channel: "whatsapp", lead: chatMode === "leads" ? item : { name: item.contact_name, phone: item.phone }, inquiryId: chatMode === "inqs" ? item.id : null, contactPhone: item.phone }) });
+      const r = await NexusAuth.authFetch("/api/ai-reply", { method: "POST", body: JSON.stringify({ companyId, channel: "whatsapp", lead: chatMode === "leads" ? item : { name: item.contact_name, phone: item.phone }, inquiryId: chatMode === "inqs" ? item.id : null, contactPhone: item.phone }) });
       const d = await r.json().catch(() => ({}));
       if (d.ok) document.getElementById("cInp").value = d.reply; else toast(d.error || "AI not configured", "err");
     };
@@ -298,7 +298,7 @@
       if (!tpl && !text) return;
       const ctx = { contact: { name: item.name || item.contact_name || "Customer", email: item.email || "", phone: item.phone || "" }, product: products.find((p) => p.id === item.product_id) || products[0] || {}, deal: { title: item.name || "", value: item.deal_value || 0 }, formData: {} };
       const bodyText = tpl ? NexusTemplates.resolveTemplate(tpl, ctx) : text;
-      const r = await fetch("/api/send-whatsapp", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId, to: item.phone, message: bodyText, template: tpl ? { name: tpl.meta_template_name, language: tpl.meta_language || "en_US", params: [item.name || item.contact_name || "Customer"] } : null }) });
+      const r = await NexusAuth.authFetch("/api/send-whatsapp", { method: "POST", body: JSON.stringify({ companyId, to: item.phone, message: bodyText, template: tpl ? { name: tpl.meta_template_name, language: tpl.meta_language || "en_US", params: [item.name || item.contact_name || "Customer"] } : null }) });
       const d = await r.json().catch(() => ({}));
       await NexoraDB.logMessage(companyId, { lead_id: chatMode === "leads" ? item.id : null, inquiry_id: chatMode === "inqs" ? item.id : null, channel: "whatsapp", direction: "outbound", recipient: item.phone, body: tpl ? `[${tpl.name}] ${bodyText}` : bodyText, status: d.ok ? "sent" : "logged" });
       toast(d.ok ? "Sent via Meta WABA!" : (d.error || "Logged locally"), d.ok ? "ok" : "info");
