@@ -37,7 +37,11 @@ window.NexoraDB = (function () {
       company_id: cid,
       wp_waba_id: "", wp_phone_id: "", wp_access_token: "", wp_verify_token: "nexora_verify_123", wp_api_version: "v27.0", auto_create_lead_on_wa: false,
       mail_provider: "gmail_smtp", gmail_user: "", gmail_app_password: "", mail_from_name: name + " Team", mail_webhook_url: "",
-      ai_provider: "gemini", ai_api_key: "", ai_model: "gemini-3.5-flash-lite", ai_business_name: name,
+      ai_provider: "gemini", ai_api_key: "", ai_model: "gemini-2.5-flash-lite",
+      ai_fallback_provider_1: "gemini", ai_fallback_model_1: "gemini-2.5-flash", ai_fallback_api_key_1: "",
+      ai_fallback_provider_2: "openai", ai_fallback_model_2: "gpt-4o-mini", ai_fallback_api_key_2: "",
+      ai_max_output_tokens: 250, ai_history_limit: 6, ai_kb_max_chars: 800, ai_memory_refresh_every: 2,
+      ai_business_name: name,
       ai_knowledge_base: "We offer multi-product CRM solutions with fast onboarding and dedicated support.",
       ai_tone: "Professional, concise, and helpful", ai_auto_reply: true, round_robin_index: 0,
       currency: "INR", timezone: "Asia/Kolkata", language: "en-US", theme: "light", accent: "#6366f1",
@@ -280,9 +284,18 @@ window.NexoraDB = (function () {
     } catch { return []; }
   }
 
-  // Companies
+  // Companies (cached 60s in sessionStorage for snappy page switches)
   async function fetchCompanies() {
-    if (mode === "supabase") { const { data, error } = await sb.from("nexora_companies").select("*").order("created_at", { ascending: false }); if (error) throw error; return data || []; }
+    if (mode === "supabase") {
+      try {
+        const hit = JSON.parse(sessionStorage.getItem("nexus_comps_cache") || "null");
+        if (hit && Date.now() - hit.ts < 60000 && Array.isArray(hit.data) && hit.data.length) return hit.data;
+      } catch {}
+      const { data, error } = await sb.from("nexora_companies").select("*").order("created_at", { ascending: false });
+      if (error) throw error;
+      try { sessionStorage.setItem("nexus_comps_cache", JSON.stringify({ ts: Date.now(), data: data || [] })); } catch {}
+      return data || [];
+    }
     return ensureDemo().companies;
   }
   async function createCompany({ name, industry, plan }) {
@@ -296,8 +309,18 @@ window.NexoraDB = (function () {
     s.companies.unshift(c); s.settings[c.id] = defaultSettingsObj(c.id, name); saveDemo(s); return c;
   }
 
-  // Users
-  async function fetchUsers(cid) { return mode === "supabase" ? await safeSelect("nexora_users", cid, null) : ensureDemo().users.filter((u) => u.company_id === cid); }
+  // Users (never return password or password_hash to frontend)
+  async function fetchUsers(cid) {
+    if (mode === "supabase") {
+      try {
+        const { data, error } = await sb.from("nexora_users")
+          .select("id,company_id,name,email,department,designation,role,skills,active,created_at,password_updated_at,last_login_at")
+          .eq("company_id", cid);
+        return error ? [] : (data || []);
+      } catch { return []; }
+    }
+    return ensureDemo().users.filter((u) => u.company_id === cid).map(({ password, password_hash, ...safe }) => safe);
+  }
   async function createUser(cid, p) {
     const rec = { company_id: cid, name: p.name.trim(), email: p.email.trim(), department: p.department || "Sales", role: p.role || "Sales Rep", skills: p.skills || "", active: true };
     if (mode === "supabase") { const { data, error } = await sb.from("nexora_users").insert([rec]).select().single(); if (error) throw error; return data; }

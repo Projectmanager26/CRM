@@ -21,7 +21,7 @@
 <script src="js/layout.js"></script>
 <script>
 (async () => {
-  const { companyId, companies, mode, setCompanyId } = await NexusUI.bootPage("settings", "Configuration");
+  const { companyId, companies, mode, setCompanyId, currentUser, authFetch, openChangePasswordModal } = await NexusUI.bootPage("settings", "Configuration");
   if (!companyId) return;
   const { esc, initials, fmtTime, timeAgo, icon, toast, openModal, closeModal } = NexusUI;
 
@@ -117,45 +117,155 @@
   }
 
   function rAi(body) {
-    body.innerHTML = `<div class="card" style="max-width:760px"><div class="card-head"><h3>AI Agent & Knowledge Base</h3></div><div class="card-body">
-      <form id="aForm" class="fgrid">
-        <div class="ff"><label>Provider</label><select class="select" id="aProv"><option value="gemini">Google Gemini</option><option value="openai">OpenAI</option></select></div>
-        <div class="ff"><label>Model</label><input class="input" id="aMod" value="${esc(settings.ai_model || "gemini-3.5-flash-lite")}"></div>
-        <div class="ff full"><label>API Key</label><input class="input" type="password" id="aKey" value="${esc(settings.ai_api_key || "")}"></div>
-        <div class="ff full"><label>Knowledge Base (AI automatically reads your Products catalog too)</label><textarea class="textarea" id="aKb" rows="4">${esc(settings.ai_knowledge_base || "")}</textarea></div>
-        <div class="ff full"><label class="check" style="margin:0"><input type="checkbox" id="aAuto" ${settings.ai_auto_reply !== false ? "checked" : ""}> Enable automatic AI replies on new inquiries</label></div>
-        <div class="ff full"><button type="submit" class="btn primary">Save AI Settings</button></div>
+    body.innerHTML = `<div class="card" style="max-width:860px"><div class="card-head"><h3>AI Agent, Multi-Key Rotation & 2 Fallback Models</h3><button type="button" class="btn sm" id="btnTestAi">${icon("zap")} Test AI & Fallback</button></div><div class="card-body">
+      <form id="aForm" style="display:grid;gap:14px">
+        <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:14px">
+          <div style="font-size:11px;font-weight:800;text-transform:uppercase;color:var(--primary);margin-bottom:10px">Primary Provider (Tier 0)</div>
+          <div class="fgrid">
+            <div class="ff"><label>Provider</label><select class="select" id="aProv"><option value="gemini">Google Gemini</option><option value="openai">OpenAI</option></select></div>
+            <div class="ff"><label>Model</label><input class="input" id="aMod" value="${esc(settings.ai_model || "gemini-2.5-flash-lite")}" placeholder="gemini-2.5-flash-lite"></div>
+            <div class="ff full"><label>API Key(s) — paste multiple keys (one per line or comma-separated) for automatic rotation</label><textarea class="textarea" id="aKey" rows="2" style="font-family:ui-monospace,monospace;font-size:12px" placeholder="AIza...&#10;AIza... (optional backup key)">${esc(settings.ai_api_key || "")}</textarea></div>
+          </div>
+        </div>
+
+        <div class="grid g2">
+          <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:14px">
+            <div style="font-size:11px;font-weight:800;text-transform:uppercase;color:var(--info);margin-bottom:10px">Fallback Model 1 (Tier 1)</div>
+            <label class="field"><span>Provider</span><select class="select" id="aFb1Prov"><option value="">— Disabled —</option><option value="gemini">Google Gemini</option><option value="openai">OpenAI</option></select></label>
+            <label class="field"><span>Model</span><input class="input" id="aFb1Mod" value="${esc(settings.ai_fallback_model_1 || "gemini-2.5-flash")}" placeholder="gemini-2.5-flash"></label>
+            <label class="field" style="margin-bottom:0"><span>API Key(s) <span style="font-weight:400;color:var(--text-dim)">(blank = reuse primary if same provider)</span></span><input class="input" type="password" id="aFb1Key" value="${esc(settings.ai_fallback_api_key_1 || "")}"></label>
+          </div>
+          <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:14px">
+            <div style="font-size:11px;font-weight:800;text-transform:uppercase;color:var(--purple);margin-bottom:10px">Fallback Model 2 (Tier 2)</div>
+            <label class="field"><span>Provider</span><select class="select" id="aFb2Prov"><option value="">— Disabled —</option><option value="gemini">Google Gemini</option><option value="openai">OpenAI</option></select></label>
+            <label class="field"><span>Model</span><input class="input" id="aFb2Mod" value="${esc(settings.ai_fallback_model_2 || "gpt-4o-mini")}" placeholder="gpt-4o-mini"></label>
+            <label class="field" style="margin-bottom:0"><span>API Key(s) <span style="font-weight:400;color:var(--text-dim)">(blank = reuse primary if same provider)</span></span><input class="input" type="password" id="aFb2Key" value="${esc(settings.ai_fallback_api_key_2 || "")}"></label>
+          </div>
+        </div>
+
+        <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:14px">
+          <div style="font-size:11px;font-weight:800;text-transform:uppercase;color:var(--success);margin-bottom:10px">Token Efficiency & Cost Limits</div>
+          <div class="grid g4">
+            <label class="field" style="margin-bottom:0"><span>Max Output Tokens</span><input class="input" type="number" min="64" max="1024" id="aMaxTok" value="${Number(settings.ai_max_output_tokens || 250)}"></label>
+            <label class="field" style="margin-bottom:0"><span>Chat History Turns</span><input class="input" type="number" min="2" max="20" id="aHistLim" value="${Number(settings.ai_history_limit || 6)}"></label>
+            <label class="field" style="margin-bottom:0"><span>KB Max Chars</span><input class="input" type="number" min="100" max="4000" id="aKbMax" value="${Number(settings.ai_kb_max_chars || 800)}"></label>
+            <label class="field" style="margin-bottom:0"><span>Memory Refresh (every N)</span><input class="input" type="number" min="1" max="10" id="aMemEv" value="${Number(settings.ai_memory_refresh_every || 2)}"></label>
+          </div>
+        </div>
+
+        <label class="field" style="margin-bottom:0"><span>Knowledge Base (AI also reads your Products catalog concisely)</span><textarea class="textarea" id="aKb" rows="3">${esc(settings.ai_knowledge_base || "")}</textarea></label>
+        <label class="check" style="margin:0"><input type="checkbox" id="aAuto" ${settings.ai_auto_reply !== false ? "checked" : ""}> Enable automatic AI replies on new inquiries</label>
+        <div><button type="submit" class="btn primary">Save AI Settings</button></div>
       </form>
     </div></div>`;
     document.getElementById("aProv").value = settings.ai_provider || "gemini";
+    document.getElementById("aFb1Prov").value = settings.ai_fallback_provider_1 ?? "gemini";
+    document.getElementById("aFb2Prov").value = settings.ai_fallback_provider_2 ?? "openai";
     document.getElementById("aForm").onsubmit = async (e) => {
       e.preventDefault();
-      await NexoraDB.saveSettings(companyId, { ai_provider: document.getElementById("aProv").value, ai_model: document.getElementById("aMod").value.trim(), ai_api_key: document.getElementById("aKey").value.trim(), ai_knowledge_base: document.getElementById("aKb").value.trim(), ai_auto_reply: document.getElementById("aAuto").checked });
-      toast("AI settings saved!"); load();
+      await NexoraDB.saveSettings(companyId, {
+        ai_provider: document.getElementById("aProv").value,
+        ai_model: document.getElementById("aMod").value.trim(),
+        ai_api_key: document.getElementById("aKey").value.trim(),
+        ai_fallback_provider_1: document.getElementById("aFb1Prov").value,
+        ai_fallback_model_1: document.getElementById("aFb1Mod").value.trim(),
+        ai_fallback_api_key_1: document.getElementById("aFb1Key").value.trim(),
+        ai_fallback_provider_2: document.getElementById("aFb2Prov").value,
+        ai_fallback_model_2: document.getElementById("aFb2Mod").value.trim(),
+        ai_fallback_api_key_2: document.getElementById("aFb2Key").value.trim(),
+        ai_max_output_tokens: Math.max(64, Math.min(1024, Number(document.getElementById("aMaxTok").value || 250))),
+        ai_history_limit: Math.max(2, Math.min(20, Number(document.getElementById("aHistLim").value || 6))),
+        ai_kb_max_chars: Math.max(100, Math.min(4000, Number(document.getElementById("aKbMax").value || 800))),
+        ai_memory_refresh_every: Math.max(1, Math.min(10, Number(document.getElementById("aMemEv").value || 2))),
+        ai_knowledge_base: document.getElementById("aKb").value.trim(),
+        ai_auto_reply: document.getElementById("aAuto").checked
+      });
+      toast("AI & fallback settings saved!"); load();
+    };
+    document.getElementById("btnTestAi").onclick = async () => {
+      const btn = document.getElementById("btnTestAi");
+      NexusUI.setBtnLoading(btn, true, "Testing…");
+      try {
+        const r = await fetch("/api/ai-reply", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "test", companyId }) });
+        const d = await r.json().catch(() => ({}));
+        toast(d.ok ? `OK! Tier ${d.fallbackTier} (${d.providerUsed}:${d.modelUsed}) · ${d.latencyMs}ms · ${d.tokensUsed || "?"} tok` : (d.error || "AI test failed"), d.ok ? "ok" : "err");
+      } catch (e) { toast(e.message, "err"); }
+      NexusUI.setBtnLoading(btn, false);
     };
   }
 
   function rTeam(body) {
-    body.innerHTML = `<div class="card"><div class="card-head"><h3>Team members</h3><button class="btn sm primary" id="btnAddU">${icon("plus")} Invite user</button></div>
-      <div class="card-body" style="padding:0"><div class="tbl-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th></th></tr></thead>
+    const isAdmin = !!(currentUser?.isAdmin || ["super_admin", "company_admin", "Admin"].includes(currentUser?.role));
+    body.innerHTML = `<div class="card"><div class="card-head"><h3>Team members & Password Security</h3>
+      <div class="row">
+        <button class="btn sm" id="btnMyPsw">Change My Password</button>
+        ${isAdmin ? `<button class="btn sm primary" id="btnAddU">${icon("plus")} Add user</button>` : ""}
+      </div></div>
+      <div class="card-body" style="padding:0"><div class="tbl-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Security</th><th style="text-align:right">Actions</th></tr></thead>
       <tbody>${users.map((u) => `<tr><td><div class="row" style="gap:8px"><span class="avatar" style="width:26px;height:26px;font-size:10px">${esc(initials(u.name))}</span><b>${esc(u.name)}</b></div></td>
-        <td>${esc(u.email)}</td><td><select class="select" style="width:160px" data-role="${u.id}">${["Admin","Sales Manager","Sales Rep","Viewer"].map((r) => `<option ${(u.role || "Sales Rep") === r ? "selected" : ""}>${r}</option>`).join("")}</select></td>
-        <td style="text-align:right"><button class="btn icon sm danger" data-delu="${u.id}">${icon("trash")}</button></td></tr>`).join("") || '<tr><td colspan="4"><div class="empty">No team members yet.</div></td></tr>'}</tbody></table></div></div></div>`;
-    document.getElementById("btnAddU").onclick = () => {
+        <td>${esc(u.email)}</td>
+        <td><select class="select" style="width:160px" data-role="${u.id}" ${isAdmin ? "" : "disabled"}>${["company_admin","Admin","Sales Manager","Sales Rep","employee","Viewer"].map((r) => `<option ${(u.role || "Sales Rep") === r ? "selected" : ""}>${r}</option>`).join("")}</select></td>
+        <td><span class="badge ${u.password_updated_at ? "b-green" : "b-amber"}">${u.password_updated_at ? "Salted Hash" : "Legacy / Reset"}</span></td>
+        <td style="text-align:right;white-space:nowrap">
+          ${isAdmin ? `<button class="btn sm" data-rstp="${u.id}" data-uname="${esc(u.name)}">Reset Password</button> <button class="btn icon sm danger" data-delu="${u.id}">${icon("trash")}</button>` : ""}
+        </td></tr>`).join("") || '<tr><td colspan="5"><div class="empty">No team members yet.</div></td></tr>'}</tbody></table></div></div></div>`;
+    document.getElementById("btnMyPsw").onclick = () => openChangePasswordModal();
+    const addBtn = document.getElementById("btnAddU");
+    if (addBtn) addBtn.onclick = () => {
       openModal({
-        title: "Invite user",
-        body: `<label class="field"><span>Name</span><input class="input" id="iu_n"></label><label class="field"><span>Email</span><input class="input" type="email" id="iu_e"></label><label class="field"><span>Role</span><select class="select" id="iu_r"><option>Sales Rep</option><option>Sales Manager</option><option>Admin</option><option>Viewer</option></select></label>`,
-        footer: `<button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" id="iu_s">Invite</button>`,
-        onMount: () => {
-          document.getElementById("iu_s").onclick = async () => {
-            await NexoraDB.createUser(companyId, { name: document.getElementById("iu_n").value || "New Member", email: document.getElementById("iu_e").value || "", role: document.getElementById("iu_r").value });
-            closeModal(); toast("User added!"); load();
+        title: "Add Team Member",
+        body: `<label class="field"><span>Full Name <span class="req">*</span></span><input class="input" id="iu_n" placeholder="e.g. Rohan Verma"></label>
+          <label class="field"><span>Email <span class="req">*</span></span><input class="input" type="email" id="iu_e" placeholder="rohan@company.com"></label>
+          <label class="field"><span>Role</span><select class="select" id="iu_r"><option>Sales Rep</option><option>Sales Manager</option><option>Admin</option><option>Viewer</option><option>employee</option><option>company_admin</option></select></label>
+          <label class="field"><span>Initial Password (min 6 chars) <span class="req">*</span></span><input class="input" type="password" id="iu_p" minlength="6" placeholder="Hashed with random salt + scrypt"></label>
+          <div class="hint">The user can sign in immediately and change their password anytime from their account menu.</div>`,
+        footer: `<button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" id="iu_s">Create User</button>`,
+        onMount: (m) => {
+          m.querySelector("#iu_s").onclick = async () => {
+            const name = m.querySelector("#iu_n").value.trim();
+            const email = m.querySelector("#iu_e").value.trim();
+            const role = m.querySelector("#iu_r").value;
+            const password = m.querySelector("#iu_p").value;
+            if (!name || !email || password.length < 6) return toast("Name, email, and password (min 6 chars) required.", "err");
+            if (mode === "demo") {
+              await NexoraDB.createUser(companyId, { name, email, role });
+              closeModal(); toast("User added (Demo Mode)!"); load(); return;
+            }
+            const btn = m.querySelector("#iu_s");
+            NexusUI.setBtnLoading(btn, true, "Creating…");
+            try {
+              const r = await authFetch("/api/auth", { method: "POST", body: JSON.stringify({ action: "admin_create_user", companyId, name, email, role, password }) });
+              const d = await r.json().catch(() => ({}));
+              if (!r.ok || !d.ok) { toast(d.error || "Could not create user.", "err"); NexusUI.setBtnLoading(btn, false); return; }
+              closeModal(); toast("User created with salted password hash!"); load();
+            } catch (e) { toast(e.message, "err"); NexusUI.setBtnLoading(btn, false); }
           };
         }
       });
     };
+    body.querySelectorAll("[data-rstp]").forEach((b) => {
+      b.onclick = () => {
+        openModal({
+          title: `Reset Password — ${b.dataset.uname}`,
+          width: 420,
+          body: `<label class="field"><span>New Password (min 6 chars)</span><input class="input" type="password" id="rp_new" minlength="6" placeholder="Enter new password"></label><div class="hint">Immediately replaces the user's password with a fresh salted scrypt hash.</div>`,
+          footer: `<button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" id="rp_save">Save Password</button>`,
+          onMount: (m) => {
+            m.querySelector("#rp_save").onclick = async () => {
+              const pw = m.querySelector("#rp_new").value;
+              if (pw.length < 6) return toast("Password must be at least 6 characters.", "err");
+              if (mode === "demo") { closeModal(); toast("Password reset (Demo Mode)!"); return; }
+              const r = await authFetch("/api/auth", { method: "POST", body: JSON.stringify({ action: "admin_reset_password", userId: b.dataset.rstp, newPassword: pw }) });
+              const d = await r.json().catch(() => ({}));
+              if (!r.ok || !d.ok) return toast(d.error || "Reset failed.", "err");
+              closeModal(); toast("Password reset securely!"); load();
+            };
+          }
+        });
+      };
+    });
     body.querySelectorAll("[data-role]").forEach((s) => { s.onchange = async () => { await NexoraDB.updateUser(s.dataset.role, { role: s.value }); toast("Role updated"); }; });
-    body.querySelectorAll("[data-delu]").forEach((b) => { b.onclick = async () => { await NexoraDB.deleteUser(b.dataset.delu); toast("User removed", "info"); load(); }; });
+    body.querySelectorAll("[data-delu]").forEach((b) => { b.onclick = async () => { if (!confirm("Remove this user?")) return; await NexoraDB.deleteUser(b.dataset.delu); toast("User removed", "info"); load(); }; });
   }
 
   function rFields(body) {

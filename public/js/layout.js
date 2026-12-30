@@ -4,6 +4,24 @@ window.NexusUI = (function () {
   const ACCENT_KEY = "nexus_v8_accent";
   const COMP_KEY = "nexus_v7_company_id";
   const SIDE_KEY = "nexus_v8_side_hidden";
+  const TOKEN_KEY = "nexus_auth_token";
+  const USER_KEY = "nexus_auth_user";
+
+  const getToken = () => localStorage.getItem(TOKEN_KEY) || "";
+  const getCachedUser = () => { try { return JSON.parse(localStorage.getItem(USER_KEY) || "null"); } catch { return null; } };
+  const logout = () => {
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(USER_KEY);
+    sessionStorage.removeItem("nexus_comps_cache");
+    location.href = "login.html";
+  };
+  const authFetch = (url, opts = {}) => {
+    const t = getToken();
+    const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
+    if (t) headers.Authorization = `Bearer ${t}`;
+    return fetch(url, { ...opts, headers });
+  };
+  window.NexusAuth = { getToken, getCachedUser, logout, authFetch };
 
   const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   const money = (n) => ((window.NEXORA_CONFIG && window.NEXORA_CONFIG.CURRENCY_SYMBOL) || "₹") + Number(n || 0).toLocaleString("en-IN");
@@ -250,26 +268,112 @@ window.NexusUI = (function () {
     });
   }
 
-  const NAV = [
-    { group: "Workspace" },
-    { id: "dashboard", label: "Dashboard", href: "index.html", icon: "dashboard" },
-    { id: "products", label: "Products", href: "products.html", icon: "product" },
-    { id: "sources", label: "Sources", href: "sources.html", icon: "source" },
-    { id: "campaigns", label: "Campaigns", href: "campaigns.html", icon: "campaign" },
-    { id: "import", label: "Import Leads", href: "import.html", icon: "import" },
-    { id: "pipelines", label: "Pipeline", href: "pipelines.html", icon: "pipeline" },
-    { id: "form-builder", label: "Form Builder", href: "form-builder.html", icon: "forms" },
-    { id: "leads", label: "Lead DB", href: "leads.html", icon: "leads" },
-    { group: "Messaging" },
-    { id: "wa-inbox", label: "WABA", href: "wa-inbox.html", icon: "waba" },
-    { id: "email-inbox", label: "Mail", href: "email-inbox.html", icon: "mail" },
-    { id: "templates", label: "Templates", href: "templates.html", icon: "template" },
-    { group: "Automation" },
-    { id: "assignment", label: "Lead Assignment", href: "assignment.html", icon: "assign" },
-    { id: "workflows", label: "Workflows", href: "workflows.html", icon: "workflow" },
-    { id: "support", label: "Support", href: "support.html", icon: "support" },
-    { id: "settings", label: "Config", href: "settings.html", icon: "config" }
+  const NAV_KEY = "nexus_v9_nav_open";
+  const NAV_TOP = [
+    { id: "dashboard", label: "Dashboard", href: "index.html", icon: "dashboard" }
   ];
+  const NAV_GROUPS = [
+    { key: "pipeline", label: "Pipeline & Sales", icon: "pipeline", items: [
+      { id: "pipelines", label: "Pipeline", href: "pipelines.html", icon: "pipeline" },
+      { id: "leads", label: "Lead DB", href: "leads.html", icon: "leads" },
+      { id: "products", label: "Products", href: "products.html", icon: "product" }
+    ]},
+    { key: "capture", label: "Lead Capture", icon: "forms", items: [
+      { id: "form-builder", label: "Form Builder", href: "form-builder.html", icon: "forms" },
+      { id: "sources", label: "Sources", href: "sources.html", icon: "source" },
+      { id: "campaigns", label: "Campaigns", href: "campaigns.html", icon: "campaign" },
+      { id: "import", label: "Import Leads", href: "import.html", icon: "import" }
+    ]},
+    { key: "messaging", label: "Messaging", icon: "waba", items: [
+      { id: "wa-inbox", label: "WABA", href: "wa-inbox.html", icon: "waba" },
+      { id: "email-inbox", label: "Mail", href: "email-inbox.html", icon: "mail" },
+      { id: "templates", label: "Templates", href: "templates.html", icon: "template" }
+    ]},
+    { key: "automation", label: "Automation", icon: "workflow", items: [
+      { id: "workflows", label: "Workflows", href: "workflows.html", icon: "workflow" },
+      { id: "assignment", label: "Lead Assignment", href: "assignment.html", icon: "assign" }
+    ]},
+    { key: "system", label: "System", icon: "config", items: [
+      { id: "support", label: "Support", href: "support.html", icon: "support" },
+      { id: "settings", label: "Config", href: "settings.html", icon: "config" }
+    ]}
+  ];
+
+  function loadNavOpen(activePage) {
+    let open = {};
+    try { open = JSON.parse(localStorage.getItem(NAV_KEY) || "null") || {}; } catch { open = {}; }
+    if (!Object.keys(open).length) {
+      open = { pipeline: true, capture: false, messaging: false, automation: false, system: false };
+    }
+    NAV_GROUPS.forEach((g) => {
+      if (g.items.some((it) => it.id === activePage)) open[g.key] = true;
+    });
+    return open;
+  }
+
+  function showTopLoader(show) {
+    let bar = document.getElementById("nxTopLoader");
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "nxTopLoader";
+      bar.className = "nx-progress-bar";
+      bar.innerHTML = "<i></i>";
+      document.body.appendChild(bar);
+    }
+    bar.classList.toggle("on", !!show);
+  }
+
+  function showPageLoader(show) {
+    let ov = document.getElementById("nxPageLoader");
+    if (!ov && show) {
+      ov = document.createElement("div");
+      ov.id = "nxPageLoader";
+      ov.className = "nx-loader-overlay";
+      ov.innerHTML = `<div class="nx-loader-box"><div class="nx-spinner"></div><div class="nx-loader-txt">Loading workspace…</div></div>`;
+      const host = document.querySelector(".main") || document.body;
+      host.appendChild(ov);
+    }
+    if (ov) {
+      if (show) ov.classList.add("on");
+      else { ov.classList.remove("on"); setTimeout(() => ov.remove(), 220); }
+    }
+  }
+
+  function openChangePasswordModal(mode) {
+    openModal({
+      title: "Account & Password",
+      width: 440,
+      body: `
+        <form id="cpwForm">
+          <label class="field"><span>Current Password</span><input class="input" type="password" id="cpwCur" required autocomplete="current-password"></label>
+          <label class="field"><span>New Password (min 6 chars)</span><input class="input" type="password" id="cpwNew" required minlength="6" autocomplete="new-password"></label>
+          <label class="field"><span>Confirm New Password</span><input class="input" type="password" id="cpwConf" required minlength="6" autocomplete="new-password"></label>
+          <div class="hint">Stored securely using random salt + scrypt hash.</div>
+        </form>`,
+      footer: `<button type="button" class="btn danger-soft" id="btnDoLogout" style="margin-right:auto">Sign Out</button>
+        <button type="button" class="btn" onclick="closeModal()">Cancel</button>
+        <button type="button" class="btn primary" id="btnSavePsw">Update Password</button>`,
+      onMount: (m) => {
+        m.querySelector("#btnDoLogout").onclick = logout;
+        m.querySelector("#btnSavePsw").onclick = async () => {
+          const cur = m.querySelector("#cpwCur").value;
+          const nw = m.querySelector("#cpwNew").value;
+          const cf = m.querySelector("#cpwConf").value;
+          if (!cur || nw.length < 6) return toast("Enter current password and new password (min 6 chars).", "err");
+          if (nw !== cf) return toast("New passwords do not match.", "err");
+          if (mode === "demo") { toast("Password updated (Demo Mode)!"); closeModal(); return; }
+          const btn = m.querySelector("#btnSavePsw");
+          setBtnLoading(btn, true, "Updating…");
+          try {
+            const r = await authFetch("/api/auth", { method: "POST", body: JSON.stringify({ action: "change_password", currentPassword: cur, newPassword: nw }) });
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok || !d.ok) { toast(d.error || "Failed to update password.", "err"); setBtnLoading(btn, false); return; }
+            toast("Password changed securely!"); closeModal();
+          } catch (e) { toast(e.message, "err"); setBtnLoading(btn, false); }
+        };
+      }
+    });
+  }
 
   async function bootPage(activePage, pageTitle) {
     const mode = window.NexoraDB.init();
@@ -277,25 +381,88 @@ window.NexusUI = (function () {
     const savedAccent = localStorage.getItem(ACCENT_KEY);
     if (savedAccent) applyAccent(savedAccent);
 
+    showTopLoader(true);
+    showPageLoader(true);
+
+    // Auth check (enforced in Live Supabase mode)
+    let currentUser = getCachedUser();
+    if (mode === "supabase") {
+      const token = getToken();
+      if (!token) {
+        location.replace(`login.html?next=${encodeURIComponent(location.pathname.split("/").pop() || "index.html")}`);
+        return { companyId: null };
+      }
+      // Verify session softly (use cached user for fast paint, redirect on 401)
+      authFetch("/api/auth", { method: "POST", body: JSON.stringify({ action: "me" }) })
+        .then((r) => {
+          if (r.status === 401) { logout(); return null; }
+          return r.json();
+        })
+        .then((d) => {
+          if (d?.ok && d?.user) {
+            currentUser = d.user;
+            localStorage.setItem(USER_KEY, JSON.stringify(d.user));
+            const nm = document.getElementById("sideUserName");
+            const rl = document.getElementById("sideUserRole");
+            const av = document.getElementById("sideUserAv");
+            if (nm) nm.textContent = d.user.name || d.user.email;
+            if (rl) rl.textContent = d.user.role || "User";
+            if (av) av.textContent = initials(d.user.name || d.user.email);
+          }
+        }).catch(() => {});
+    } else if (!currentUser) {
+      currentUser = { id: "u-1", name: "Demo Admin", email: "demo@nexuscrm.io", role: "Admin", isAdmin: true };
+    }
+
     const sideEl = document.getElementById("appSidebar");
     if (sideEl) {
+      const openState = loadNavOpen(activePage);
       sideEl.className = "sidebar side";
       sideEl.innerHTML = `
         <a class="brand" href="index.html"><div class="logo">N</div><span>NexusCRM</span></a>
         <button class="side-add-btn" id="btnGlobalAddLead">${icon("plus")} Add Deal</button>
         <nav class="nav">
-          ${NAV.map((n) => n.group
-            ? `<div class="nav-group">${n.group}</div>`
-            : `<a class="nav-item ${activePage === n.id ? "active on" : ""}" href="${n.href}">${icon(n.icon)}<span>${n.label}</span></a>`).join("")}
+          ${NAV_TOP.map((n) => `<a class="nav-item ${activePage === n.id ? "active on" : ""}" href="${n.href}">${icon(n.icon)}<span>${n.label}</span></a>`).join("")}
+          <div class="nav-sep"></div>
+          ${NAV_GROUPS.map((g) => {
+            const hasActive = g.items.some((it) => it.id === activePage);
+            const isOpen = !!openState[g.key];
+            return `<div class="nav-section ${isOpen ? "open" : ""} ${hasActive ? "has-active" : ""}" data-nav-sec="${g.key}">
+              <button type="button" class="nav-parent" data-nav-toggle="${g.key}" aria-expanded="${isOpen}">
+                ${icon(g.icon)}
+                <span class="nav-parent-lbl">${g.label}</span>
+                <svg class="nav-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+              </button>
+              <div class="nav-sub">
+                ${g.items.map((it) => `<a class="nav-item sub ${activePage === it.id ? "active on" : ""}" href="${it.href}">${icon(it.icon)}<span>${it.label}</span></a>`).join("")}
+              </div>
+            </div>`;
+          }).join("")}
         </nav>
         <div class="sidebar-foot">
-          <div class="avatar">YO</div>
-          <div style="flex:1;min-width:0">
-            <div style="font-weight:700;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" id="sideUserName">Workspace Admin</div>
-            <div style="font-size:11px;color:var(--text-dim)">${mode === "supabase" ? "Live Supabase" : "Demo Mode"}</div>
-          </div>
-          <button class="btn icon ghost" id="btnSideTheme" title="Toggle theme">${icon(localStorage.getItem(THEME_KEY) === "dark" ? "sun" : "moon")}</button>
+          <button type="button" class="nav-user-btn" id="btnAccountMenu" title="Change password or sign out">
+            <div class="avatar" id="sideUserAv">${esc(initials(currentUser?.name || "U"))}</div>
+            <div style="flex:1;min-width:0;text-align:left">
+              <div style="font-weight:700;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)" id="sideUserName">${esc(currentUser?.name || "Workspace User")}</div>
+              <div style="font-size:11px;color:var(--text-dim)" id="sideUserRole">${esc(currentUser?.role || (mode === "supabase" ? "User" : "Demo Admin"))}</div>
+            </div>
+          </button>
         </div>`;
+
+      sideEl.querySelectorAll("[data-nav-toggle]").forEach((btn) => {
+        btn.onclick = () => {
+          const k = btn.dataset.navToggle;
+          const sec = sideEl.querySelector(`[data-nav-sec="${k}"]`);
+          if (!sec) return;
+          const nextOpen = !sec.classList.contains("open");
+          sec.classList.toggle("open", nextOpen);
+          btn.setAttribute("aria-expanded", String(nextOpen));
+          openState[k] = nextOpen;
+          saveNavOpen(openState);
+        };
+      });
+      const accBtn = document.getElementById("btnAccountMenu");
+      if (accBtn) accBtn.onclick = () => openChangePasswordModal(mode);
     }
 
     const shell = document.querySelector(".shell, .app");
@@ -315,17 +482,13 @@ window.NexusUI = (function () {
         <span class="mode-pill" id="compBadge">Workspace</span>
         <span class="mode-pill ${mode === "supabase" ? "live" : "demo"}">${mode === "supabase" ? "Live Supabase" : "Demo Mode"}</span>
         <button class="btn icon ghost" id="btnNotif" title="Notifications">${icon("bell")}</button>
-        <button class="btn icon ghost" id="btnTheme" title="Toggle theme">${icon(localStorage.getItem(THEME_KEY) === "dark" ? "sun" : "moon")}</button>`;
+        <button class="btn icon ghost" id="btnTheme" title="Toggle light / dark mode">${icon(localStorage.getItem(THEME_KEY) === "dark" ? "sun" : "moon")}</button>`;
       document.getElementById("btnTheme").onclick = () => {
         const next = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
         applyTheme(next);
-        const sb = document.getElementById("btnSideTheme");
-        if (sb) sb.innerHTML = icon(next === "dark" ? "sun" : "moon");
       };
       document.getElementById("btnToggleSide").onclick = () => applySideState(!(localStorage.getItem(SIDE_KEY) === "1"));
     }
-    const sideTheme = document.getElementById("btnSideTheme");
-    if (sideTheme) sideTheme.onclick = () => document.getElementById("btnTheme")?.click();
 
     let companies = [];
     try {
@@ -338,7 +501,7 @@ window.NexusUI = (function () {
 
     let companyId = localStorage.getItem(COMP_KEY);
     if (!companyId || !companies.some((c) => c.id === companyId)) {
-      companyId = companies[0]?.id || null;
+      companyId = currentUser?.company_id || companies[0]?.id || null;
       if (companyId) localStorage.setItem(COMP_KEY, companyId);
     }
     const comp = companies.find((c) => c.id === companyId);
@@ -360,8 +523,12 @@ window.NexusUI = (function () {
     const addBtn = document.getElementById("btnGlobalAddLead");
     if (addBtn && companyId) addBtn.onclick = () => openGlobalAddLeadModal(companyId);
 
+    showTopLoader(false);
+    showPageLoader(false);
+
     return {
-      companyId, companies, mode,
+      companyId, companies, mode, currentUser, authToken: getToken(), authFetch, logout,
+      openChangePasswordModal: () => openChangePasswordModal(mode),
       openGlobalAddLeadModal: () => openGlobalAddLeadModal(companyId),
       setCompanyId: (id) => { localStorage.setItem(COMP_KEY, id); location.reload(); }
     };
@@ -370,6 +537,7 @@ window.NexusUI = (function () {
   return {
     esc, money, num, initials, fmtTime, timeAgo, icon,
     toast, setBtnLoading, skeletonRows, openModal, closeModal,
+    showTopLoader, showPageLoader,
     applyTheme, applyAccent, lockedState, emptyState, bootPage
   };
 })();

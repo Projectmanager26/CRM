@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>NexusCRM · Sign In</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,600;14..32,700;14..32,800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/styles.css">
+<style>
+  body{overflow:auto;display:grid;place-items:center;min-height:100vh;padding:20px;background:radial-gradient(circle at 20% 20%,rgba(99,102,241,.10),transparent 45%),radial-gradient(circle at 80% 80%,rgba(139,92,246,.10),transparent 45%),var(--bg)}
+  .auth-card{width:100%;max-width:420px;background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:30px;box-shadow:var(--shadow-xl);animation:nxFadeIn .25s ease}
+  .auth-brand{display:flex;align-items:center;gap:11px;margin-bottom:20px}
+  .auth-brand .logo{width:38px;height:38px;border-radius:11px;background:linear-gradient(135deg,var(--primary),var(--purple));display:grid;place-items:center;color:#fff;font-size:18px;font-weight:800;box-shadow:0 6px 18px rgba(99,102,241,.35)}
+  .auth-brand h1{font-size:19px;font-weight:800;letter-spacing:-.4px;margin:0}
+  .auth-brand p{font-size:12px;color:var(--text-muted);margin:1px 0 0}
+  .pw-wrap{position:relative}
+  .pw-toggle{position:absolute;right:8px;top:50%;transform:translateY(-50%);background:none;border:none;color:var(--text-dim);cursor:pointer;font-size:11.5px;font-weight:700;padding:4px 6px;border-radius:6px}
+  .pw-toggle:hover{color:var(--text);background:var(--surface-2)}
+  .auth-err{display:none;background:var(--danger-soft);color:var(--danger);border:1px solid var(--danger);border-radius:8px;padding:9px 12px;font-size:12.5px;font-weight:600;margin-bottom:14px}
+  .auth-err.on{display:block}
+  .auth-foot{margin-top:18px;padding-top:14px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:var(--text-dim)}
+</style>
+</head>
+<body>
+<div class="auth-card">
+  <div class="auth-brand">
+    <div class="logo">N</div>
+    <div>
+      <h1>NexusCRM</h1>
+      <p id="authSubtitle">Sign in to your workspace</p>
+    </div>
+    <button type="button" class="btn icon ghost" id="loginThemeBtn" style="margin-left:auto" title="Toggle theme"></button>
+  </div>
+
+  <div class="auth-err" id="authErr"></div>
+
+  <form id="authForm">
+    <div id="setupNameWrap" style="display:none">
+      <label class="field"><span>Full Name</span><input class="input" id="lName" placeholder="Your name" autocomplete="name"></label>
+    </div>
+    <label class="field"><span>Email Address</span><input class="input" type="email" id="lEmail" placeholder="admin@nexora.io" autocomplete="email" required></label>
+    <label class="field">
+      <span>Password</span>
+      <div class="pw-wrap">
+        <input class="input" type="password" id="lPass" placeholder="••••••••" autocomplete="current-password" required style="padding-right:58px">
+        <button type="button" class="pw-toggle" id="pwToggle">Show</button>
+      </div>
+    </label>
+    <button type="submit" class="btn primary" id="lBtn" style="width:100%;justify-content:center;padding:10px 14px;margin-top:4px">Sign In</button>
+  </form>
+
+  <div class="auth-foot">
+    <span>🔒 Salted scrypt password security</span>
+    <span id="modeLabel">Checking…</span>
+  </div>
+</div>
+
+<script src="js/config.js"></script>
+<script>
+(() => {
+  const THEME_KEY = "nexus_v8_theme";
+  const TOKEN_KEY = "nexus_auth_token";
+  const USER_KEY = "nexus_auth_user";
+  const COMP_KEY = "nexus_v7_company_id";
+
+  const moonSvg = '<svg class="ic" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+  const sunSvg = '<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>';
+
+  const applyTheme = (t) => {
+    document.documentElement.setAttribute("data-theme", t);
+    localStorage.setItem(THEME_KEY, t);
+    document.getElementById("loginThemeBtn").innerHTML = t === "dark" ? sunSvg : moonSvg;
+  };
+  applyTheme(localStorage.getItem(THEME_KEY) || "light");
+  document.getElementById("loginThemeBtn").onclick = () => {
+    applyTheme(document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark");
+  };
+
+  const errBox = document.getElementById("authErr");
+  const showErr = (m) => { errBox.textContent = m; errBox.classList.toggle("on", !!m); };
+  const btn = document.getElementById("lBtn");
+  const setLoading = (on, lbl) => {
+    btn.disabled = on;
+    btn.innerHTML = on ? `<span class="nx-spinner-sm"></span> ${lbl}` : lbl;
+  };
+
+  document.getElementById("pwToggle").onclick = () => {
+    const inp = document.getElementById("lPass");
+    const show = inp.type === "password";
+    inp.type = show ? "text" : "password";
+    document.getElementById("pwToggle").textContent = show ? "Hide" : "Show";
+  };
+
+  const cfg = window.NEXORA_CONFIG || {};
+  const isDemo = !(cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY);
+  let setupMode = false;
+
+  // Already logged in? Redirect straight to dashboard
+  const existingToken = localStorage.getItem(TOKEN_KEY);
+  const nextUrl = new URLSearchParams(location.search).get("next") || "index.html";
+  if (existingToken && !isDemo) {
+    fetch("/api/auth", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${existingToken}` },
+      body: JSON.stringify({ action: "me" })
+    }).then((r) => r.json()).then((d) => {
+      if (d?.ok && d?.user) location.replace(nextUrl);
+    }).catch(() => {});
+  }
+
+  if (isDemo) {
+    document.getElementById("modeLabel").textContent = "Demo Mode";
+    document.getElementById("lEmail").value = "demo@nexuscrm.io";
+    document.getElementById("authSubtitle").textContent = "Demo Mode (use any password or admin123)";
+  } else {
+    document.getElementById("modeLabel").textContent = "Live Supabase";
+    fetch("/api/auth", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "status" })
+    }).then((r) => r.json()).then((d) => {
+      if (d?.ok && d?.needsSetup) {
+        setupMode = true;
+        document.getElementById("setupNameWrap").style.display = "block";
+        document.getElementById("authSubtitle").textContent = "First-time setup — create your Admin account";
+        document.getElementById("lBtn").textContent = "Create Admin Account";
+      }
+    }).catch(() => {});
+  }
+
+  document.getElementById("authForm").onsubmit = async (e) => {
+    e.preventDefault();
+    showErr("");
+    const name = document.getElementById("lName").value.trim();
+    const email = document.getElementById("lEmail").value.trim();
+    const password = document.getElementById("lPass").value;
+
+    if (isDemo) {
+      setLoading(true, "Signing in…");
+      localStorage.setItem(TOKEN_KEY, "demo-session");
+      localStorage.setItem(USER_KEY, JSON.stringify({ id: "u-1", name: name || "Demo Admin", email, role: "Admin", isAdmin: true }));
+      location.replace(nextUrl);
+      return;
+    }
+
+    setLoading(true, setupMode ? "Creating admin…" : "Signing in…");
+    try {
+      const r = await fetch("/api/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(setupMode ? { action: "setup_admin", name, email, password } : { action: "login", email, password })
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.ok) {
+        showErr(d.error || "Sign in failed.");
+        setLoading(false, setupMode ? "Create Admin Account" : "Sign In");
+        return;
+      }
+      localStorage.setItem(TOKEN_KEY, d.token);
+      localStorage.setItem(USER_KEY, JSON.stringify(d.user));
+      if (d.user?.company_id) localStorage.setItem(COMP_KEY, d.user.company_id);
+      location.replace(nextUrl);
+    } catch (err) {
+      showErr("Network error: " + err.message);
+      setLoading(false, setupMode ? "Create Admin Account" : "Sign In");
+    }
+  };
+})();
+</script>
+</body>
+</html>
